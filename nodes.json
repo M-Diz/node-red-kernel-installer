@@ -1,0 +1,11 @@
+[
+  "node-red-node-mongodb@0.2.5",
+  "node-red-node-email@5.2.5",
+  "node-red-contrib-modbus@5.62.1",
+  "node-red-contrib-ftp@0.0.8",
+  "node-red-contrib-opcua@0.2.355",
+  "node-red-contrib-mssql-plus@0.13.1",
+  "node-red-node-mysql@3.0.4",
+  "node-red-contrib-postgresql@0.16.2",
+  "node-red-contrib-s7@3.1.3"
+]

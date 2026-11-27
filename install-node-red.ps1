@@ -1,0 +1,289 @@
+<#
+.SYNOPSIS
+    Installation de Node-RED sur un PC edge (offline, depuis le partage serveur).
+
+.DESCRIPTION
+    Copie node-red-kernel.zip, son empreinte SHA-256 et le dossier 7zip depuis le
+    partage serveur, verifie l'integrite du ZIP, extrait dans
+    C:\ProgramData\Sonceboz Manufacturing\node-red-instance1 (par defaut) et
+    installe un service Windows via NSSM.
+
+    Multi-instances : le dossier de travail (-u) etant dedie, plusieurs instances
+    peuvent coexister sur le meme PC. Chaque instance a :
+        - son dossier :  node-red-<instance>
+        - son service :  Node-Red-<instance>
+        - son port    :  uiPort dans node-red-kernel\data\settings-overrides.txt
+
+    Si l'instance cible existe deja, le script propose (interactivement) :
+        [R] desinstaller puis reinstaller la meme instance
+        [N] installer dans la prochaine instance libre (instance2, instance3, ...)
+        [Q] quitter sans rien modifier (comportement par defaut en mode silencieux)
+
+.PARAMETER ShareFolder
+    Dossier partage serveur contenant node-red-kernel.zip, son .sha256 et 7zip\.
+
+.PARAMETER InstanceName
+    Nom de l'instance (defaut : instance1).
+
+.PARAMETER UninstallExisting
+    Mode silencieux (GPO) : desinstalle l'instance existante puis reinstalle la
+    meme, sans question. Sans ce commutateur, une instance existante est ignoree.
+
+.EXAMPLE
+    .\install-node-red.ps1
+    .\install-node-red.ps1 -InstanceName instance2
+    .\install-node-red.ps1 -UninstallExisting
+#>
+
+#Requires -Version 5
+
+[CmdletBinding()]
+param(
+    [string]$ShareFolder   = "\\serveur\partage\node-red",
+    [string]$InstanceName  = "instance1",
+    [switch]$UninstallExisting
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+# ----------------------------- Configuration -----------------------------
+
+$DestRoot   = "C:\ProgramData\Sonceboz Manufacturing"
+$KernelName = "node-red-kernel"
+
+# ------------------------------- Fonctions -------------------------------
+
+function Write-Step([string]$Message) {
+    Write-Host ""
+    Write-Host "=== $Message ===" -ForegroundColor Cyan
+}
+
+function Test-InstanceFree([string]$Name) {
+    return (-not (Test-Path (Join-Path $DestRoot "node-red-$Name"))) -and
+           (-not (Get-Service -Name "Node-Red-$Name" -ErrorAction SilentlyContinue))
+}
+
+function Find-FreeInstanceName {
+    for ($i = 2; $i -le 50; $i++) {
+        $candidate = "instance$i"
+        if (Test-InstanceFree $candidate) { return $candidate }
+    }
+    throw "Aucun numero d'instance libre trouve (instance2..instance50 tous occupes)"
+}
+
+function Remove-NodeRedInstance([string]$Name, [string]$Folder) {
+    $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($service) {
+        Write-Host "Arret du service $Name..."
+        Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
+        # NSSM de l'instance (avant suppression du dossier), sinon sc.exe en repli
+        $nssm = Join-Path $Folder "$KernelName\nssm.exe"
+        if (Test-Path $nssm) {
+            & $nssm remove $Name confirm | Out-Null
+        } else {
+            & sc.exe delete $Name | Out-Null
+        }
+        Write-Host "Service $Name supprime."
+    }
+    if (Test-Path $Folder) {
+        Write-Host "Suppression du dossier $Folder..."
+        Remove-Item $Folder -Recurse -Force
+    }
+}
+
+function Get-UiPort([string]$OverridesPath) {
+    # uiPort declare dans settings-overrides.txt (une ligne cle=valeur), 1880 par defaut
+    if (Test-Path $OverridesPath) {
+        foreach ($line in Get-Content $OverridesPath) {
+            if ($line -match '^\s*uiPort\s*=\s*(\d+)\s*$') { return $Matches[1] }
+        }
+    }
+    return "1880"
+}
+
+# ----------------------------- Pre-requis --------------------------------
+
+Write-Step "Pre-requis"
+
+foreach ($file in @(
+    (Join-Path $ShareFolder "node-red-kernel.zip"),
+    (Join-Path $ShareFolder "node-red-kernel.zip.sha256"),
+    (Join-Path $ShareFolder "7zip\7z.exe"))) {
+    if (-not (Test-Path $file)) { throw "Fichier introuvable sur le partage : $file" }
+}
+
+# ----------------------- Instance deja presente ? ------------------------
+
+$DestFolder  = Join-Path $DestRoot "node-red-$InstanceName"
+$ServiceName = "Node-Red-$InstanceName"
+
+Write-Step "Instance cible : $InstanceName"
+
+if ((Test-Path $DestFolder) -or (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+
+    if ($UninstallExisting) {
+        # mode silencieux (GPO) : desinstaller puis reinstaller la meme instance
+        Write-Host "Instance existante + -UninstallExisting : desinstallation puis reinstallation."
+        Remove-NodeRedInstance -Name $ServiceName -Folder $DestFolder
+    }
+    else {
+        Write-Host "L'instance $InstanceName existe deja sur ce PC."
+        Write-Host ""
+        Write-Host "  [R] Desinstaller puis reinstaller $InstanceName"
+        Write-Host "  [N] Installer dans la prochaine instance libre (instance2, ...)"
+        Write-Host "  [Q] Quitter sans rien modifier (defaut)"
+        $answer = Read-Host "Choix"
+        switch -Wildcard ($answer) {
+            'R*' {
+                Remove-NodeRedInstance -Name $ServiceName -Folder $DestFolder
+            }
+            'N*' {
+                $InstanceName = Find-FreeInstanceName
+                $DestFolder  = Join-Path $DestRoot "node-red-$InstanceName"
+                $ServiceName = "Node-Red-$InstanceName"
+                Write-Host "Nouvelle instance choisie : $InstanceName"
+            }
+            default {
+                Write-Host "Installation annulee : $InstanceName laisse en l'etat."
+                exit 0
+            }
+        }
+    }
+}
+
+# ------------------- Copie + verification depuis le partage --------------
+
+Write-Step "Copie depuis $ShareFolder"
+
+$StagingDir = Join-Path $env:TEMP ("node-red-install-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path $StagingDir | Out-Null
+
+try {
+    $ZipPath   = Join-Path $StagingDir "node-red-kernel.zip"
+    $HashPath  = "$ZipPath.sha256"
+    $SevenZipDir = Join-Path $StagingDir "7zip"
+
+    Copy-Item (Join-Path $ShareFolder "node-red-kernel.zip") $ZipPath -Force
+    Copy-Item (Join-Path $ShareFolder "node-red-kernel.zip.sha256") $HashPath -Force
+    Copy-Item (Join-Path $ShareFolder "7zip") $SevenZipDir -Recurse -Force
+
+    # ---------------------- Verification du checksum ---------------------
+
+    Write-Step "Verification du checksum SHA-256"
+
+    $expected = (Get-Content $HashPath).Trim().Split(' ')[0]
+    $actual   = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
+    if ($actual -ne $expected) {
+        throw "Checksum SHA-256 invalide : copie corrompue (attendu $expected, obtenu $actual)"
+    }
+    Write-Host "Checksum SHA-256 OK"
+
+    # ----------------------------- Extraction ----------------------------
+
+    Write-Step "Extraction vers $DestFolder"
+
+    if (-not (Test-Path $DestFolder)) { New-Item -ItemType Directory -Path $DestFolder | Out-Null }
+
+    $SevenZipExe = Join-Path $SevenZipDir "7z.exe"
+    if (Test-Path $SevenZipExe) {
+        & $SevenZipExe x $ZipPath "-o$DestFolder" -y -bso0
+        if ($LASTEXITCODE -ne 0) { throw "Extraction 7-Zip echouee (code $LASTEXITCODE)" }
+    } else {
+        Write-Host "7-Zip absent, repli sur Expand-Archive..."
+        Expand-Archive -Path $ZipPath -DestinationPath $DestFolder -Force
+    }
+
+    $KernelDir = Join-Path $DestFolder $KernelName
+    $DataDir   = Join-Path $KernelDir "data"
+    $NssmExe   = Join-Path $KernelDir "nssm.exe"
+    if (-not (Test-Path $NssmExe))  { throw "nssm.exe introuvable apres extraction : $NssmExe" }
+    if (-not (Test-Path $DataDir))  { throw "Dossier data introuvable apres extraction : $DataDir" }
+
+    # ------------------------ Service Windows NSSM -----------------------
+
+    Write-Step "Creation du service $ServiceName"
+
+    $NodeExe   = Join-Path $KernelDir "node\node.exe"
+    $NodeRedJs = Join-Path $KernelDir "node_modules\node-red\red.js"
+    foreach ($file in @($NodeExe, $NodeRedJs)) {
+        if (-not (Test-Path $file)) { throw "Fichier Node-RED introuvable apres extraction : $file" }
+    }
+
+    # Surcharges de settings : settings-overrides.txt (une ligne cle=valeur) -> options -D
+    $Defines = ""
+    $OverridesFile = Join-Path $DataDir "settings-overrides.txt"
+    if (Test-Path $OverridesFile) {
+        Get-Content $OverridesFile | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -ne "" -and -not $line.StartsWith("#")) {
+                $Defines = "$Defines -D $line"
+            }
+        }
+    }
+
+    # dossier de travail (-u) : node-red-kernel\data\, en chemin absolu
+    & $NssmExe install $ServiceName "`"$NodeExe`" `"$NodeRedJs`" -u `"$DataDir`"$Defines"
+    & $NssmExe set $ServiceName AppDirectory $KernelDir
+    & $NssmExe set $ServiceName DisplayName "Node-RED - Sonceboz Manufacturing ($InstanceName)"
+    & $NssmExe set $ServiceName Start SERVICE_AUTO_START
+    & $NssmExe set $ServiceName AppStdout (Join-Path $DestFolder "node-red-out.log")
+    & $NssmExe set $ServiceName AppStderr (Join-Path $DestFolder "node-red-err.log")
+    & $NssmExe set $ServiceName AppExit Default Restart
+
+    # ---------------------- Conflit de port potentiel --------------------
+
+    $UiPort = Get-UiPort $OverridesFile
+    Get-ChildItem $DestRoot -Directory -Filter "node-red-instance*" |
+        Where-Object { $_.Name -ne "node-red-$InstanceName" } |
+        ForEach-Object {
+            $otherPort = Get-UiPort (Join-Path $_.FullName "$KernelName\data\settings-overrides.txt")
+            if ($otherPort -eq $UiPort) {
+                Write-Warning "Le port $UiPort est aussi utilise par $($_.Name). " +
+                    "Renseignez un uiPort different dans settings-overrides.txt de $InstanceName."
+            }
+        }
+
+    # --------------------- Demarrage + verification ----------------------
+
+    Write-Step "Demarrage du service $ServiceName"
+
+    Start-Service -Name $ServiceName
+
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        Start-Sleep -Seconds 2
+        $service = Get-Service -Name $ServiceName
+    } while ($service.Status -ne "Running" -and (Get-Date) -lt $deadline)
+
+    if ($service.Status -ne "Running") {
+        throw "Le service $ServiceName n'est pas demarre (statut : $($service.Status)). Voir node-red-err.log"
+    }
+
+    # l'editeur doit repondre sur le port declare (premier demarrage parfois lent)
+    $httpOk = $false
+    $deadline = (Get-Date).AddSeconds(60)
+    while (-not $httpOk -and (Get-Date) -lt $deadline) {
+        try {
+            Invoke-WebRequest -Uri "http://localhost:$UiPort" -UseBasicParsing -TimeoutSec 5 | Out-Null
+            $httpOk = $true
+        } catch {
+            Start-Sleep -Seconds 3
+        }
+    }
+    if ($httpOk) {
+        Write-Host "Node-RED repond sur http://localhost:$UiPort" -ForegroundColor Green
+    } else {
+        Write-Warning "Le service tourne mais http://localhost:$UiPort ne repond pas encore (voir node-red-out.log)."
+    }
+
+    Write-Host ""
+    Write-Host "Installation de $InstanceName terminee." -ForegroundColor Green
+    Write-Host "  Dossier        : $DestFolder"
+    Write-Host "  Service        : $ServiceName (demarrage auto)"
+    Write-Host "  Dossier -u     : $DataDir"
+    Write-Host "  Editeur        : http://localhost:$UiPort"
+}
+finally {
+    if (Test-Path $StagingDir) { Remove-Item $StagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+}

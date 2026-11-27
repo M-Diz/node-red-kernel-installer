@@ -1,0 +1,9 @@
+# Binaires telecharges (cache du script de build)
+dist/
+
+# Dossier de travail du build (kernel + ZIP)
+build/
+
+# Simulations de partage et de PC edge (gros volumes generes par les scripts)
+Serveur/
+Edge/

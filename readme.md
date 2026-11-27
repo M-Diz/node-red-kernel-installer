@@ -1,191 +1,199 @@
-# Node-RED Installer
+# Node-RED Installer — déploiement offline
 
-## Process
+## Objectif
 
-1. **Create an installation script** that installs a specific version of Node-RED.
+Créer une installation **100 % offline** de Node-RED pour des PC edge Windows (10/11 IoT LTSC) sans accès Internet, en deux scripts PowerShell 5 :
 
-2. **Node.js Dedicated Instance**: This version of Node-RED must run on a dedicated Node.js instance for this folder. This means Node.js should be downloaded but **not** installed system-wide.
+1. **Script serveur** (`build-node-red-kernel.ps1`) : installe Node-RED dans un dossier sur un serveur, avec la personnalisation (Node.js dédié + nodes de la palette), puis compresse le dossier en ZIP prêt à être copié.
+2. **Script PC edge** (`install-node-red.ps1`) : sur chaque PC edge, copie le ZIP **depuis le partage serveur** (avec un dossier `7zip` placé à côté du ZIP, pour pouvoir le décompresser), vérifie son intégrité, le décompresse et installe un service Windows **`Node-Red-instance1`** (via NSSM). Plusieurs instances peuvent coexister sur un même PC (cf. *Multi-instances*).
 
-3. **Version Dependency**: The Node.js version to download depends on the Node-RED version you want to install.
+## Vue d'ensemble
 
-## Key Points
+```
+[Script serveur]                          [PC edge x N]
+build-node-red-kernel.ps1                 install-node-red.ps1
+        │                                          │
+        ▼                                          ▼
+  node-red-kernel/        --ZIP + 7zip-->   copie du ZIP et du
+  (Node.js dédié,                           dossier 7zip depuis
+   Node-RED, palette,                       \\serveur\partage
+   Node-RED, palette,                            │
+   NSSM, nodes.json)                             ▼
+        │                                  extraction dans
+        ▼                                  C:\ProgramData\Sonceboz Manufacturing\node-red-instance1
+  node-red-kernel.zip                            │
+  → à copier sur                                 ▼
+    le partage serveur                     service Windows "Node-Red-instanceX"
+                                           (NSSM → node-red -u data)
+```
 
-- Node.js is downloaded separately for the folder, not installed globally
-- Node-RED and Node.js versions are coupled: the Node.js version must match the Node-RED version requirements
+## Versions épinglées
 
-## Arborescence
+Les versions sont fixées en tête du script serveur et doivent rester cohérentes entre elles :
 
-Le projet utilise un dossier `node-red-kernel` structuré ainsi :
+| Composant   | Version   | Note                                                        |
+|-------------|-----------|-------------------------------------------------------------|
+| Node-RED    | 5.0.10    | Dernière 5.x                                                |
+| Node.js     | 24.22.3   | LTS, recommandé par Node-RED (minimum requis : Node 22.9)   |
+| NSSM        | 2.24      | Wrapper de service Windows (inclus dans le kernel)          |
+
+- Node.js est **téléchargé en archive ZIP** (pas d'installateur système) : instance dédiée au dossier, sans impact sur le reste du PC.
+- La version de Node.js dépend de la version de Node-RED voulue — cf. [Node-RED Supported Node versions](https://nodered.org/docs/faq/node-versions) : Node-RED 5.x requiert Node.js ≥ 22 et recommande la LTS Node 24.x.
+
+## Étape 1 — Script serveur : `build-node-red-kernel.ps1`
+
+Exécuté une fois sur le serveur (ou un PC de build), dans un dossier de travail. Il effectue :
+
+1. **Téléchargement automatique des binaires** (mis en cache dans `dist\`) : archive ZIP Node.js win-x64 (PC edge tous x64), `nssm.exe`, et 7-Zip portable (7zr.exe + paquet extra → publié sous le nom `7z.exe`).
+2. **Téléchargement de Node.js** (ZIP win-x64) dans `node-red-kernel/node/`.
+3. **Installation de Node-RED** avec cette instance Node.js dédiée (npm local au dossier, sans installation globale).
+4. **Installation des nodes de la palette** depuis un fichier `nodes.json` (versions épinglées `nom@x.y.z`, installés dans `data/node_modules` — le userDir).
+5. **Initialisation de `data/`** : `settings.js` par défaut (copié depuis le package) + template `settings-overrides.txt`.
+6. **Inclusion de NSSM** (`nssm.exe`) dans le kernel, nécessaire à l'étape 2.
+7. **Compression** du dossier `node-red-kernel` en `node-red-kernel.zip`.
+8. **Copie du kernel, du ZIP et du dossier 7zip sur le partage serveur** (ex. `\\serveur\partage\node-red\`), d'où les PC edge les récupéreront.
+
+Variables en tête de script :
+
+```powershell
+$NodeRedVersion = "5.0.10"
+$NodeVersion    = "24.22.3"
+$NodesFile      = ".\nodes.json"
+$ShareTarget    = "\\serveur\partage\node-red\"   # destination du ZIP et du dossier 7zip sur le serveur
+```
+
+### Arborescence du kernel
 
 ```
 node-red-kernel/
 ├── node/           # Instance Node.js dédiée (téléchargée, non installée)
-└── data/           # Données Node-RED (flows, settings, etc.)
+├── data/           # Dossier de travail Node-RED (-u) : settings.js, flows.json, nodes de la palette
+│   └── settings-overrides.txt   # Surcharges de settings (une ligne clé=valeur), passées en -D
+├── nssm.exe        # Wrapper de service Windows (utilisé par le script edge)
+└── nodes.json      # Liste des nodes de la palette installés
 ```
 
-## Démarrage
+> **Note :** le dossier `7zip` n'est **pas** dans le kernel. Comme le kernel est lui-même compressé dans le ZIP, 7-Zip ne pourrait pas servir à décompresser le ZIP qui le contient (œuf et poule). Il est donc placé **sur le partage, au même niveau que le kernel et le ZIP**, et sert à la compression (script serveur) comme à l'extraction (script edge).
 
-Au lancement, Node-RED est démarré avec l'option `-u` pointant vers le dossier `data` :
+### Contenu du partage serveur
+
+Le dossier `7zip` est utilisé **deux fois** : par le script serveur pour compresser, puis par le script edge pour décompresser. Les trois éléments sont au même niveau :
 
 ```
-node-red -u "./data"
+\\serveur\partage\node-red\
+├── node-red-kernel/           # Kernel décompressé (Node.js dédié, Node-RED, palette, nssm.exe)
+├── node-red-kernel.zip        # Kernel compressé, récupéré par les PC edge
+├── node-red-kernel.zip.sha256 # Empreinte SHA-256 du ZIP, vérifiée par le script edge
+└── 7zip/
+    ├── 7z.exe          # 7-Zip portable : compression (serveur) et extraction (edge)
+    └── 7z.dll
 ```
 
-*Assurez-vous que le chemin vers le dossier `data` est absolu ou relatif depuis le dossier `node-red-kernel`.*
+### Nodes de la palette
 
-## Nodes de la palette
-
-Le script peut contenir une liste de nodes à installer pour qu'ils soient disponibles dans la palette Node-RED. Le format recommandé est un fichier `nodes.json` contenant un tableau JSON :
+Fichier `nodes.json` (tableau JSON) — **versions épinglées** au format `nom@x.y.z` pour un build reproductible (npm installe exactement ces versions) :
 
 ```json
 [
-  "node-red-node-firestore",
-  "node-red-node-mongodb", 
-  "node-red-node-email",
-  "node-red-contrib-modbus",
-  "node-red-contrib-ftp",
-  "node-red-contrib-opcua",
-  "node-red-contrib-mssql-plus",
-  "node-red-node-mysql",
-  "node-red-contrib-postgresql",
-  "node-red-contrib-s7"
+  "node-red-node-email@1.20.4",
+  "node-red-contrib-modbus@5.44.0",
+  "node-red-contrib-opcua@2.27.0"
 ]
 ```
 
-Ou une liste newline séparée dans un fichier `nodes.txt` :
+*(Les versions ci-dessus sont des exemples de format — compléter avec les versions réellement souhaitées. Alternative possible : `nodes.txt` avec une entrée `nom@x.y.z` par ligne.)*
 
-## Compression
+### Démarrage de Node-RED
 
-À la fin du script, l'intégralité du dossier `node-red-kernel` est compressé en un fichier ZIP pour le déploiement :
+Le **dossier de travail de Node-RED** (paramètre `-u`, appelé *userDir*) est **toujours** `node-red-kernel/data/`. C'est là que Node-RED lit et écrit tout ce qui lui est propre :
 
-### Option 1 : 7-Zip portable (recommandé pour la performance)
-Télécharger `7z.exe` portable depuis https://www.7-zip.org/download.html
-L'exécutable doit être disponible au moment de la compression (ou inclus dans le dossier d'installation).
+- `settings.js` : configuration de l'instance
+- `flows.json` : les flows déployés
+- `.config.nodes.json` et `node_modules/` : les nodes de la palette installés
+
+Node-RED est donc démarré avec l'option `-u` pointant vers ce dossier, **en chemin absolu** :
+
+```
+node-red -u "<chemin absolu>\node-red-kernel\data"
+```
+
+> Ce chemin est figé une fois pour toutes : le script serveur l'utilise pour la préparation, le script edge l'encode dans le service NSSM (`AppParameters`), et c'est le même dossier `data/` qui est emporté dans le ZIP. Tout écart (chemin relatif, autre dossier) ferait démarrer Node-RED avec des flows ou une palette absents.
+
+Options de personnalisation des settings (complémentaires de `-u`) :
+
+- **`-s, --settings FILE`** : utiliser un fichier de settings personnalisé à la place du `settings.js` du userDir.
+- **`-D, --define X=Y`** : surcharger une valeur individuelle du settings en ligne de commande (option répétable), ex. `-D uiPort=1881 -D httpAdminRoot=/admin`.
+
+Dans ce projet, les surcharges sont définies dans un fichier **`node-red-kernel/data/settings-overrides.txt`** : une ligne `clé=valeur` par surcharge (les lignes vides sont ignorées). Node-RED ne lit pas ce fichier lui-même : les scripts le lisent et génèrent autant d'options `-D` dans la commande de démarrage, à la suite du `-u` :
+
+```
+node-red -u "<chemin absolu>\node-red-kernel\data" -D uiPort=1881 -D credentialSecret=... 
+```
+
+Le script serveur s'en sert pour la préparation, le script edge pour construire les `AppParameters` du service NSSM.
+
+### Compression
+
+En fin de script, tout le dossier `node-red-kernel` est compressé avec le **7-Zip portable du partage** (`\\serveur\partage\node-red\7zip\7z.exe`) — le même qui servira ensuite aux PC edge pour décompresser :
+
+- **Option 1 — 7-Zip portable (recommandé)** : plus rapide et meilleur taux avec beaucoup de petits fichiers.
+
+  ```powershell
+  & "7z.exe" a -tzip node-red-kernel.zip node-red-kernel/
+  ```
+
+- **Option 2 — PowerShell natif** (sans dépendance externe, plus lent sur les petits fichiers) :
+
+  ```powershell
+  Compress-Archive -Path "node-red-kernel" -DestinationPath "node-red-kernel.zip"
+  ```
+
+Le `node-red-kernel.zip` résultant est copié sur le partage serveur, **avec le dossier `7zip`** (contenant `7z.exe` portable), prêt à être déployé.
+
+## Étape 2 — Script PC edge : `install-node-red.ps1`
+
+Exécuté sur chaque PC edge (PowerShell 5, Windows 10/11 IoT LTSC). Script complet : [install-node-red.ps1](install-node-red.ps1). Il effectue :
+
+1. **Copie du ZIP, de son empreinte SHA-256 et du dossier `7zip` depuis le partage serveur** : `\\serveur\partage\node-red\` (chemin UNC paramétré). Le dossier `7zip` permet de décompresser sans dépendance préalable sur le PC edge.
+2. **Vérification du checksum SHA-256** du ZIP (fichier `.sha256`) — arrêt immédiat si la copie est corrompue.
+3. **Gestion d'une instance déjà présente** (cf. *Multi-instances* ci-dessous).
+4. **Extraction** du ZIP dans `C:\ProgramData\Sonceboz Manufacturing\node-red-instance1\` avec `7z.exe` (fallback : `Expand-Archive`).
+5. **Création du service Windows `Node-Red-instance1`** avec NSSM : le service lance `node.exe` de l'instance dédiée avec `-u node-red-kernel\data`, démarrage automatique, redémarrage en cas de crash, logs.
+6. **Détection de conflit de port** entre instances (lecture du `uiPort` de chaque `settings-overrides.txt`).
+7. **Démarrage du service** et vérification HTTP (port 1880 par défaut).
+
+### Multi-instances
+
+Le dossier de travail `-u` étant dédié à chaque instance, **plusieurs instances peuvent coexister sur le même PC edge**. Conventions :
+
+| Élément          | Convention                                    | Exemple                                |
+|------------------|-----------------------------------------------|----------------------------------------|
+| Dossier          | `node-red-<instance>`                         | `...\node-red-instance2`               |
+| Service Windows  | `Node-Red-<instance>`                         | `Node-Red-instance2`                   |
+| Port éditeur     | `uiPort` dans le `settings-overrides.txt` de l'instance | `uiPort=1881`                |
+
+> **Important :** toutes les instances proviennent du même ZIP, donc avec le même `data/` par défaut (mêmes flows, même `uiPort=1880`). Pour coexister, chaque instance doit avoir un **`uiPort` différent** dans son `settings-overrides.txt` (et idéalement des flows distincts). Le script compare les `uiPort` de toutes les instances présentes et avertit en cas de doublon.
+
+**Si l'instance cible existe déjà** (dossier ou service), le script propose :
+
+```
+  [R] Desinstaller puis reinstaller instance1
+  [N] Installer dans la prochaine instance libre (instance2, ...)
+  [Q] Quitter sans rien modifier (defaut)
+```
+
+En mode silencieux (GPO/SCCM) : le commutateur `-UninstallExisting` désinstalle puis réinstalle la même instance ; sans lui, une instance existante est laissée en l'état et le script se termine sans erreur (idempotent).
+
+### Paramètres du script
 
 ```powershell
-# Windows PowerShell 5+ compatible avec 7-Zip
-& "7z.exe" a -tzip node-red-kernel.zip node-red-kernel/
+.\install-node-red.ps1                                          # instance1 depuis le partage par défaut
+.\install-node-red.ps1 -ShareFolder "\\srv\partage\node-red"    # partage personnalisé
+.\install-node-red.ps1 -InstanceName instance2                  # installer une seconde instance
+.\install-node-red.ps1 -UninstallExisting                       # GPO : réinstaller instance1 sans question
 ```
 
-*Avantage : Compression rapide et optimisée avec beaucoup de petits fichiers, meilleur taux de compression.*
-
-### Option 2 : PowerShell natif (sans dépendance externe)
-```powershell
-# Windows PowerShell 5+ compatible
-Compress-Archive -Path "node-red-kernel/*" -DestinationPath "node-red-kernel.zip"
-```
-
-*Attention : Peut être plus lent avec énormément de petits fichiers.*
-
-### Déploiement sur les PC Edge
-
-Le fichier `node-red-kernel.zip` ainsi créé est copié sur chaque PC edge et décompressé à la racine du dossier d'installation :
-
-```powershell
-# Décompression sur le PC edge (PowerShell 5)
-Expand-Archive -Path "node-red-kernel.zip" -DestinationPath "C:\Program Files\node-red-kernel"
-```
-
-*Ou en ligne de commande 7-Zip :*
-
-```
-7z x node-red-kernel.zip -oC:\Program Files\node-red-kernel
-```
-
-Le dossier résultant contient :
-- `node/` : Instance Node.js dédiée
-- `data/` : Données Node-RED (flows, settings)
-- Tous les nodes de la palette installés
-
-## Installation sur les PC Edge
-
-Le script d'installation sur les PC edge a pour but de déployer le bundle offline créé précédemment. Il effectue les opérations suivantes :
-
-1. **Copie de 7-Zip portable** : Télécharge ou utilise l'exécutable `7z.exe` portable placé à côté du script
-2. **Copie du fichier ZIP** : Transfère `node-red-kernel.zip` vers le dossier de destination
-3. **Décompression** : Extrait le contenu dans le dossier cible
-
-### Script d'installation PowerShell 5
-
-```powershell
-# Définition des chemins
-$zipSource = "C:\chemin\vers\node-red-kernel.zip"        # Source locale du ZIP
-$7zSource = "C:\chemin\vers\7z.exe"                      # Source de l'exécutable 7-Zip
-$destFolder = "C:\programData\Sonceboz Manufacturing\node-red-instance1"
-
-# Création du dossier de destination si inexistant
-if (-not (Test-Path $destFolder)) {
-    New-Item -ItemType Directory -Path $destFolder | Out-Null
-}
-
-# Copie de 7-Zip portable
-if (Test-Path $7zSource) {
-    Copy-Item -Path $7zSource -Destination $destFolder -Force
-    Write-Host "7z.exe copié vers $destFolder"
-} else {
-    Write-Warning "7z.exe introuvable à $7zSource"
-}
-
-# Copie du fichier ZIP
-if (Test-Path $zipSource) {
-    Copy-Item -Path $zipSource -Destination (Join-Path $destFolder "node-red-kernel.zip") -Force
-    Write-Host "node-red-kernel.zip copié vers $destFolder"
-} else {
-    Write-Warning "node-red-kernel.zip introuvable à $zipSource"
-}
-
-# Décompression du fichier ZIP
-$zipPath = Join-Path $destFolder "node-red-kernel.zip"
-if (Test-Path $zipPath) {
-    # Méthode 1 : 7-Zip en ligne de commande
-    & "$destFolder\7z.exe" x "$zipPath" -o"$destFolder" -y
-    Write-Host "Décompression terminée vers $destFolder"
-    
-    # Méthode 2 : PowerShell natif (fallback)
-    # Expand-Archive -Path $zipPath -DestinationPath $destFolder
-} else {
-    Write-Warning "Fichier ZIP introuvable après copie"
-}
-
-# Création du service Windows "Node-Red"
-$serviceName = "Node-Red"
-$serviceDisplayName = "Node-RED - Sonceboz Manufacturing"
-$nodeFolder = Join-Path $destFolder "node-red-kernel"
-# Chemin vers le démarrage de Node-RED (à adapter selon configuration)
-$nodeStartup = "cmd /c cd /d `"$nodeFolder`" && node-red -u "./data""
-
-# Vérifier si le service existe déjà (PowerShell 5 compatible)
-$serviceExists = $false
-try {
-    $getService = Get-Service -Name $serviceName -ErrorAction Stop
-    $serviceExists = $true
-} catch {
-    # Service n'existe pas
-}
-
-if ($serviceExists) {
-    Write-Host "Le service Windows '$serviceName' existe déjà"
-    # Optionnel : redémarrer le service
-    # Restart-Service -Name $serviceName
-} else {
-    # Créer le service avec sc.exe (toujours disponible sous Windows)
-    & sc.exe create $serviceName binPath= "$nodeStartup" start= auto DisplayName= "$serviceDisplayName"
-    Write-Host "Service Windows '$serviceName' créé avec succès"
-    
-    # Démarrer le service automatiquement
-    & sc.exe start $serviceName
-    Write-Host "Service Windows '$serviceName' démarré"
-    
-    # Note : La première exécution peut prendre du temps le temps du démarrage de Node.js
-}
-
-Write-Host "Installation de node-red-instance1 terminée"
-Write-Host ""
-Write-Host "Structure du dossier installé :"
-Write-Host "  node/           - Instance Node.js dédiée"
-Write-Host "  data/          - Données Node-RED (flows, settings)"
-Write-Host "  7z.exe         - Outil de compression"
-```
+> **Pourquoi NSSM ?** Un service Windows doit répondre aux commandes SCM (démarré, arrêté). Une commande `node` lancée par `sc.exe` seule ne répond pas au SCM et le service est tué. NSSM sert de wrapper : il lance Node-RED en tant qu'application et gère le cycle de vie (démarrage auto, redémarrage sur crash, logs).
 
 ### Déploiement
 
@@ -193,21 +201,42 @@ Ce script peut être exécuté via :
 - GPO (Group Policy Objects)
 - SCCM (System Center Configuration Manager)
 - Scripts de démarrage Windows
-- Outreach tools (Ansible, PowerShell Remoting)
+- Outils d'orchestration (Ansible, PowerShell Remoting)
 
-**Note importante :** Le compte d'exécution doit avoir les droits d'écriture sur `C:\programData\Sonceboz Manufacturing\`.
+**Note importante :** le compte d'exécution doit avoir les droits de lecture sur le partage serveur et d'écriture sur `C:\ProgramData\Sonceboz Manufacturing\`.
 
 ### Vérification de l'installation
 
-Après exécution, vérifier que le dossier contient :
-- `node/` avec les fichiers Node.js
-- `data/` avec les flows et settings Node-RED
-- `7z.exe` pour les futures compressions
-- `node-red-kernel` extrait contenant la structure complète
-```
+Après exécution, vérifier que :
+- le dossier de destination contient `node-red-kernel\` (avec `node/`, `data/`, `nssm.exe`), `7zip\` et `node-red-kernel.zip` ;
+- le service Windows **Node-Red-instance1** (ou le nom d'instance installée) existe, est en démarrage automatique et **Running** ;
+- l'éditeur Node-RED répond sur `http://localhost:1880` ;
+- les logs (`node-red-out.log` / `node-red-err.log`) ne montrent pas d'erreur au démarrage.
 
-*Le script est compatible PowerShell 5 et cible spécifiquement Windows 10/11 IoT LTSC.*
+### Vérifier le paramètre `-u` (dossier de travail Node-RED)
+
+Deux contrôles complémentaires :
+
+1. **Commande enregistrée dans le service** — le paramètre doit pointer vers le `data/` du kernel :
+
+   ```powershell
+   & nssm.exe dump $ServiceName
+   # ou via le registre :
+   Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName\Parameters" |
+       Select-Object Application, AppDirectory, AppParameters
+   # AppParameters doit contenir : -u "C:\...\node-red-kernel\data"
+   ```
+
+2. **UserDir réellement utilisé par Node-RED** — au démarrage, le log affiche :
+
+   ```
+   [info] User directory : 'C:\...\node-red-instance1\node-red-kernel\data'
+   ```
+
+   Après le premier démarrage, `flows.json`, `settings.js` et `.config.nodes.json` doivent exister dans ce dossier `data/` — s'ils apparaissent ailleurs, le paramètre `-u` est incorrect.
 
 ## References
 
 - [Node-RED Supported Node versions](https://nodered.org/docs/faq/node-versions)
+- [NSSM — the Non-Sucking Service Manager](https://nssm.cc/)
+- [7-Zip download](https://www.7-zip.org/download.html)

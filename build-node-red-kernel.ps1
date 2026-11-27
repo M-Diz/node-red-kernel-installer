@@ -1,0 +1,230 @@
+<#
+.SYNOPSIS
+    Construction du kernel Node-RED offline (cote serveur).
+
+.DESCRIPTION
+    Telecharge Node.js (ZIP win-x64, non installe), installe Node-RED et les nodes
+    de la palette dans un dossier dedie "node-red-kernel", ajoute nssm.exe,
+    compresse le tout en ZIP et copie le resultat sur le partage serveur :
+        \\<partage>\node-red\
+            node-red-kernel\       (kernel decomprime)
+            node-red-kernel.zip    (kernel compresse, recupere par les PC edge)
+            7zip\                  (7-Zip portable : compression ici, extraction sur les edge)
+
+    Requis : PowerShell 5, acces Internet, acces en ecriture au partage.
+
+.NOTES
+    Ce script est idempotent : il reconstruit le kernel depuis zero a chaque execution.
+    Les binaires telecharges sont mis en cache dans dist\ (reutilises s'ils existent deja).
+#>
+
+#Requires -Version 5
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # accelere Invoke-WebRequest sous PS5
+
+# ----------------------------- Configuration -----------------------------
+
+# Versions epinglees (Node-RED 5.x requiert Node.js >= 22.9, cf. https://nodered.org/docs/faq/node-versions)
+$NodeRedVersion  = "5.0.10"
+$NodeVersion     = "24.22.3"
+$NodeArch        = "x64"                 # PC edge : tout x64
+$SevenZipVersion = "2501"                # version du paquet "extra" 7-Zip (7z<version>-extra.7z)
+
+$NodesFile   = Join-Path $PSScriptRoot "nodes.json"          # ["nom@x.y.z", ...]
+# TEST local : le "partage" est simule par le dossier Serveur du projet.
+# En production, remplacer par : \\serveur\partage\node-red
+$ShareTarget = Join-Path $PSScriptRoot "Serveur"
+
+$KernelName   = "node-red-kernel"
+$DistDir      = Join-Path $PSScriptRoot "dist"               # cache des binaires telecharges
+$BuildDir     = Join-Path $PSScriptRoot "build"              # dossier de travail (reconstruit a chaque run)
+$KernelDir    = Join-Path $BuildDir $KernelName
+$ZipPath      = Join-Path $BuildDir "$KernelName.zip"
+
+$NodeZipUrl   = "https://nodejs.org/dist/v$NodeVersion/node-v$NodeVersion-win-$NodeArch.zip"
+$NssmZipUrl   = "https://nssm.cc/release/nssm-2.24.zip"
+$SevenZrUrl   = "https://www.7-zip.org/a/7zr.exe"            # standalone 7z (format .7z uniquement)
+$SevenZipUrl  = "https://www.7-zip.org/a/7z$SevenZipVersion-extra.7z"  # contient 7za.exe (supporte le zip)
+
+# ------------------------------- Fonctions -------------------------------
+
+function Write-Step([string]$Message) {
+    Write-Host ""
+    Write-Host "=== $Message ===" -ForegroundColor Cyan
+}
+
+function Get-Download([string]$Url, [string]$DestFile) {
+    if (Test-Path $DestFile) {
+        Write-Host "Deja en cache : $DestFile"
+    } else {
+        Write-Host "Telechargement : $Url"
+        Invoke-WebRequest -Uri $Url -OutFile $DestFile -UseBasicParsing
+    }
+    if (-not (Test-Path $DestFile)) {
+        throw "Telechargement echoue : $Url"
+    }
+}
+
+# ------------------------------ Pre-requis -------------------------------
+
+Write-Step "Pre-requis"
+
+if (-not (Test-Path $NodesFile)) {
+    throw "Fichier nodes.json introuvable : $NodesFile"
+}
+$Nodes = Get-Content $NodesFile -Raw | ConvertFrom-Json
+if (-not $Nodes -or $Nodes.Count -eq 0) {
+    throw 'nodes.json est vide ou invalide (tableau attendu, ex. ["node-red-contrib-modbus@5.44.0"])'
+}
+Write-Host "$($Nodes.Count) nodes de la palette a installer."
+
+foreach ($dir in @($DistDir, $BuildDir)) {
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+}
+# reconstruit le kernel a chaque run pour un resultat reproductible
+if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
+New-Item -ItemType Directory -Path $KernelDir | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $KernelDir "data") | Out-Null
+
+# --------------------- Telechargement des binaires -----------------------
+
+Write-Step "Telechargement des binaires (cache : dist\)"
+
+$NodeZipFile = Join-Path $DistDir "node-v$NodeVersion-win-$NodeArch.zip"
+$NssmZipFile = Join-Path $DistDir "nssm-2.24.zip"
+$SevenZrFile = Join-Path $DistDir "7zr.exe"
+$SevenZipFile = Join-Path $DistDir "7z$SevenZipVersion-extra.7z"
+
+Get-Download $NodeZipUrl  $NodeZipFile
+Get-Download $NssmZipUrl  $NssmZipFile
+Get-Download $SevenZrUrl  $SevenZrFile
+Get-Download $SevenZipUrl $SevenZipFile
+
+# --------------------------- Extraction 7-Zip ----------------------------
+
+Write-Step "Preparation de 7-Zip portable"
+
+$SevenZipDir = Join-Path $BuildDir "7zip"
+New-Item -ItemType Directory -Path $SevenZipDir | Out-Null
+$SevenZrExtract = Join-Path $BuildDir "7z-extract"
+
+# 7zr.exe (format .7z) sert uniquement a extraire le paquet "extra" qui contient 7za.exe
+& $SevenZrFile x $SevenZipFile "-o$SevenZrExtract" -y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Extraction du paquet 7-Zip extra echouee" }
+
+# 7za.exe est autonome et supporte la creation/extraction de fichiers .zip ;
+# il est publie sous le nom 7z.exe pour rester coherent avec le script edge
+Copy-Item (Join-Path $SevenZrExtract "7za.exe") (Join-Path $SevenZipDir "7z.exe") -Force
+Write-Host "7-Zip portable pret : $SevenZipDir\7z.exe"
+
+# ------------------------ Extraction Node.js / NSSM ----------------------
+
+Write-Step "Extraction de Node.js et NSSM"
+
+$NodeExtract = Join-Path $BuildDir "node-extract"
+Expand-Archive -Path $NodeZipFile -DestinationPath $NodeExtract -Force
+$NodeSource = Join-Path $NodeExtract "node-v$NodeVersion-win-$NodeArch"
+if (-not (Test-Path $NodeSource)) { throw "Archive Node.js inattendue : $NodeSource introuvable" }
+Move-Item $NodeSource (Join-Path $KernelDir "node")
+Write-Host "Node.js v$NodeVersion ($NodeArch) -> node-red-kernel\node\"
+
+$NssmExtract = Join-Path $BuildDir "nssm-extract"
+Expand-Archive -Path $NssmZipFile -DestinationPath $NssmExtract -Force
+$NssmExe = Join-Path $NssmExtract "nssm-2.24\win64\nssm.exe"
+if (-not (Test-Path $NssmExe)) { throw "nssm.exe introuvable dans l'archive NSSM" }
+Copy-Item $NssmExe (Join-Path $KernelDir "nssm.exe") -Force
+Write-Host "nssm.exe -> node-red-kernel\nssm.exe"
+
+# ------------------- Installation de Node-RED + palette ------------------
+
+Write-Step "Installation de Node-RED $NodeRedVersion (instance dediee)"
+
+$NodeDir = Join-Path $KernelDir "node"
+$NpmCmd  = Join-Path $NodeDir "npm.cmd"
+# prefixe l'instance dediee au PATH du processus courant uniquement (jamais le PATH machine/utilisateur)
+# test d'appartenance pour rester idempotent en cas de double execution dans la meme session
+if (($env:PATH -split ';') -notcontains $NodeDir) {
+    $env:PATH = "$NodeDir;$env:PATH"
+}
+
+# Node-RED installe a la racine du kernel : node-red-kernel\node_modules\node-red\
+& $NpmCmd install --prefix $KernelDir "node-red@$NodeRedVersion" --no-audit --no-fund
+if ($LASTEXITCODE -ne 0) { throw "npm install node-red a echoue (code $LASTEXITCODE)" }
+if (-not (Test-Path (Join-Path $KernelDir "node_modules\node-red\red.js"))) {
+    throw "Installation de Node-RED incomplete : red.js introuvable"
+}
+Write-Host "Node-RED $NodeRedVersion installe."
+
+Write-Step "Installation des nodes de la palette"
+
+# Les nodes sont installes dans le userDir (data\node_modules) : c'est la que
+# Node-RED charge la palette au demarrage.
+$DataDir = Join-Path $KernelDir "data"
+& $NpmCmd install --prefix $DataDir @Nodes --no-audit --no-fund
+if ($LASTEXITCODE -ne 0) { throw "npm install des nodes de la palette a echoue (code $LASTEXITCODE)" }
+Write-Host "$($Nodes.Count) nodes installes dans data\node_modules\."
+
+# -------------------------- Fichiers de settings -------------------------
+
+Write-Step "Configuration du dossier data\"
+
+# settings.js par defaut fourni avec Node-RED (personnalisable avant compression)
+Copy-Item (Join-Path $KernelDir "node_modules\node-red\settings.js") (Join-Path $DataDir "settings.js") -Force
+
+# Surcharges de settings : une ligne cle=valeur, converties en options -D au demarrage
+$OverridesFile = Join-Path $DataDir "settings-overrides.txt"
+if (-not (Test-Path $OverridesFile)) {
+    @(
+        "# Surcharges de settings Node-RED : une ligne cle=valeur par surcharge"
+        "# Converties en options -D dans la commande de demarrage du service (script edge)"
+        "# Exemples :"
+        "# uiPort=1881"
+        "# httpAdminRoot=/admin"
+        "# credentialSecret=changez-cette-valeur"
+        ""
+    ) | Set-Content -Path $OverridesFile -Encoding UTF8
+    Write-Host "settings-overrides.txt initialise (template vide)."
+} else {
+    Write-Host "settings-overrides.txt conserve."
+}
+
+# ------------------------------ Compression ------------------------------
+
+Write-Step "Compression du kernel"
+
+$SevenZipExe = Join-Path $SevenZipDir "7z.exe"
+& $SevenZipExe a -tzip $ZipPath (Join-Path $BuildDir "$KernelName/") -bso0
+if ($LASTEXITCODE -ne 0) { throw "Compression 7-Zip echouee (code $LASTEXITCODE)" }
+Write-Host "Archive creee : $ZipPath ($([math]::Round((Get-Item $ZipPath).Length / 1MB, 1)) Mo)"
+
+# Empreinte SHA-256 du ZIP : verifiee par le script d'installation sur les PC edge
+$ZipHash  = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
+$HashFile = "$ZipPath.sha256"
+"$ZipHash  $KernelName.zip" | Set-Content -Path $HashFile -Encoding ASCII
+Write-Host "SHA-256 : $ZipHash"
+
+# ----------------------------- Copie partage -----------------------------
+
+Write-Step "Copie vers le partage serveur : $ShareTarget"
+
+if (-not (Test-Path $ShareTarget)) {
+    New-Item -ItemType Directory -Path $ShareTarget -Force | Out-Null
+}
+# kernel decomprime, ZIP, empreinte SHA-256 et dossier 7zip au meme niveau
+Copy-Item $KernelDir (Join-Path $ShareTarget $KernelName) -Recurse -Force
+Copy-Item $ZipPath $ShareTarget -Force
+Copy-Item $HashFile $ShareTarget -Force
+Copy-Item $SevenZipDir (Join-Path $ShareTarget "7zip") -Recurse -Force
+
+# ------------------------------- Resume ----------------------------------
+
+Write-Host ""
+Write-Host "Build termine." -ForegroundColor Green
+Write-Host "Contenu mis a disposition sur $ShareTarget :"
+Write-Host "  node-red-kernel\            kernel complet (node\, data\, nssm.exe, nodes.json)"
+Write-Host "  node-red-kernel.zip         archive a deployer sur les PC edge"
+Write-Host "  node-red-kernel.zip.sha256  empreinte SHA-256, verifiee par le script edge"
+Write-Host "  7zip\                       7-Zip portable (extraction sur les PC edge)"
+Write-Host ""
+Write-Host "Prochaine etape : install-node-red.ps1 sur chaque PC edge."
