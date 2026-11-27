@@ -29,10 +29,17 @@
     Mode silencieux (GPO) : desinstalle l'instance existante puis reinstalle la
     meme, sans question. Sans ce commutateur, une instance existante est ignoree.
 
+.PARAMETER InstallRoot
+    Dossier racine d'installation (defaut : C:\ProgramData\Sonceboz Manufacturing,
+    valeur de production). Pour un test, pointer vers un dossier dedie, ex. le
+    dossier Edge du projet : les instances sont creees en dessous (node-red-instance1...).
+
 .EXAMPLE
     .\install-node-red.ps1
     .\install-node-red.ps1 -InstanceName instance2
     .\install-node-red.ps1 -UninstallExisting
+    .\install-node-red.ps1 -SkipService
+    .\install-node-red.ps1 -ShareFolder "..\Serveur" -InstallRoot "..\Edge"   # test local
 #>
 
 #Requires -Version 5
@@ -41,7 +48,9 @@
 param(
     [string]$ShareFolder   = "\\serveur\partage\node-red",
     [string]$InstanceName  = "instance1",
-    [switch]$UninstallExisting
+    [string]$InstallRoot   = "C:\ProgramData\Sonceboz Manufacturing",
+    [switch]$UninstallExisting,
+    [switch]$SkipService
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,7 +58,7 @@ $ProgressPreference = "SilentlyContinue"
 
 # ----------------------------- Configuration -----------------------------
 
-$DestRoot   = "C:\ProgramData\Sonceboz Manufacturing"
+$DestRoot   = $InstallRoot
 $KernelName = "node-red-kernel"
 
 # ------------------------------- Fonctions -------------------------------
@@ -88,7 +97,15 @@ function Remove-NodeRedInstance([string]$Name, [string]$Folder) {
     }
     if (Test-Path $Folder) {
         Write-Host "Suppression du dossier $Folder..."
-        Remove-Item $Folder -Recurse -Force
+        # node_modules contient des chemins > 260 caracteres que Remove-Item (PS5)
+        # n'arrive pas a supprimer : robocopy /MIR depuis un dossier vide n'a pas
+        # cette limite. Codes 0-7 = succes pour robocopy.
+        $empty = Join-Path $env:TEMP ("empty-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+        New-Item -ItemType Directory -Path $empty | Out-Null
+        & robocopy $empty $Folder /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw "Suppression robocopy echouee (code $LASTEXITCODE)" }
+        Remove-Item $empty -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -105,6 +122,20 @@ function Get-UiPort([string]$OverridesPath) {
 # ----------------------------- Pre-requis --------------------------------
 
 Write-Step "Pre-requis"
+
+# la creation d'un service Windows exige des droits administrateur : on echoue
+# avant la copie/extraction plutot qu'apres plusieurs minutes de travail inutile
+# (verification sautee en mode -SkipService, qui n'installe pas de service)
+if (-not $SkipService) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "Droits administrateur requis pour installer le service. " +
+              "Relancer dans une console elevee (clic droit -> Executer en tant qu'administrateur), " +
+              "ou via GPO/SCCM (contexte SYSTEM, deja eleve). " +
+              "(Ou utiliser -SkipService pour installer uniquement les fichiers.)"
+    }
+}
 
 foreach ($file in @(
     (Join-Path $ShareFolder "node-red-kernel.zip"),
@@ -199,6 +230,15 @@ try {
     $NssmExe   = Join-Path $KernelDir "nssm.exe"
     if (-not (Test-Path $NssmExe))  { throw "nssm.exe introuvable apres extraction : $NssmExe" }
     if (-not (Test-Path $DataDir))  { throw "Dossier data introuvable apres extraction : $DataDir" }
+
+    if ($SkipService) {
+        Write-Host ""
+        Write-Host "Installation de $InstanceName terminee (fichiers uniquement, service ignore : -SkipService)." -ForegroundColor Green
+        Write-Host "  Dossier    : $DestFolder"
+        Write-Host "  Dossier -u : $DataDir"
+        Write-Host "  Service    : non installe (-SkipService)"
+        return
+    }
 
     # ------------------------ Service Windows NSSM -----------------------
 

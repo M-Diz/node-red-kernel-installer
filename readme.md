@@ -191,6 +191,19 @@ En mode silencieux (GPO/SCCM) : le commutateur `-UninstallExisting` désinstalle
 .\install-node-red.ps1 -ShareFolder "\\srv\partage\node-red"    # partage personnalisé
 .\install-node-red.ps1 -InstanceName instance2                  # installer une seconde instance
 .\install-node-red.ps1 -UninstallExisting                       # GPO : réinstaller instance1 sans question
+.\install-node-red.ps1 -ShareFolder "..\Serveur" -InstallRoot "..\Edge"   # test local (sans toucher à C:\ProgramData)
+```
+
+Le dossier racine d'installation est paramétrable via `-InstallRoot` (défaut production : `C:\ProgramData\Sonceboz Manufacturing`).
+
+### Lancement manuel d'une instance
+
+Pour démarrer une instance en console (avant-plan, arrêt par Ctrl+C) : [start-node-red.ps1](start-node-red.ps1), avec la même ligne de commande que le service (`-u` absolu + options `-D` issues du `settings-overrides.txt`). Le script avertit si le service de l'instance tourne déjà (conflit de port).
+
+```powershell
+.\start-node-red.ps1                              # instance1, racine de production
+.\start-node-red.ps1 -InstanceName instance2
+.\start-node-red.ps1 -InstallRoot "..\Edge"       # test local
 ```
 
 > **Pourquoi NSSM ?** Un service Windows doit répondre aux commandes SCM (démarré, arrêté). Une commande `node` lancée par `sc.exe` seule ne répond pas au SCM et le service est tué. NSSM sert de wrapper : il lance Node-RED en tant qu'application et gère le cycle de vie (démarrage auto, redémarrage sur crash, logs).
