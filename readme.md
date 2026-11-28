@@ -104,6 +104,18 @@ Fichier `nodes.json` (tableau JSON) — **versions épinglées** au format `nom@
 
 *(Les versions ci-dessus sont des exemples de format — compléter avec les versions réellement souhaitées. Alternative possible : `nodes.txt` avec une entrée `nom@x.y.z` par ligne.)*
 
+### Nodes personnalisées « Sonceboz »
+
+Les nodes développées en interne sont regroupées dans un package `node-red-contrib-sonceboz-i4`, copié directement dans `node-red-kernel/data/node_modules/` (chargées par Node-RED sans passage par npm).
+
+Charte graphique commune à toutes ces nodes, appliquée dans l'éditeur :
+
+| Élément                       | Valeur                            |
+|-------------------------------|-----------------------------------|
+| Couleur de fond de la node    | Rouge `rgb(226,0,26)`             |
+| Couleur du texte              | Blanc                             |
+| Catégorie de la palette       | `Sonceboz` (regroupement dédié)   |
+
 ### Démarrage de Node-RED
 
 Le **dossier de travail de Node-RED** (paramètre `-u`, appelé *userDir*) est **toujours** `node-red-kernel/data/`. C'est là que Node-RED lit et écrit tout ce qui lui est propre :
