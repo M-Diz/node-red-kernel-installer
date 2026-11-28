@@ -196,6 +196,7 @@ function Remove-InstancesOnDemand([string]$Root) {
     $instances = @(Get-InstanceFolders $Root)
     if ($instances.Count -eq 0) {
         Write-Host "Aucune instance trouvee sous $Root"
+        Write-Host "Pour un edge de test : .\install-node-red.ps1 -Uninstall -InstallRoot .\Edge"
         exit 0
     }
     Write-Host "Instances trouvees sous ${Root} :"
@@ -251,7 +252,11 @@ if ($Uninstall) {
     Write-Step "Desinstallation d'instance(s) sous $DestRoot"
     if ($All) {
         $targets = @(Get-InstanceFolders $DestRoot)
-        if ($targets.Count -eq 0) { Write-Host "Aucune instance trouvee sous $DestRoot"; exit 0 }
+        if ($targets.Count -eq 0) {
+            Write-Host "Aucune instance trouvee sous $DestRoot"
+            Write-Host "Pour un edge de test : .\install-node-red.ps1 -Uninstall -InstallRoot .\Edge [-All]"
+            exit 0
+        }
         Remove-Instances $targets
     }
     elseif ($PSBoundParameters.ContainsKey('InstanceName')) {
