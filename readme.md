@@ -146,6 +146,31 @@ Chaîne de vérification (aucune donnée corrompue en cas d'incident) :
 
 Erreur si le fichier est absent, corrompu, ou non produit par `global-export` (JSON brut refusé) : le contexte n'est jamais modifié.
 
+#### Node `manager`
+
+Nœud de pilotage : reçoit des commandes sur l'entrée et répond sur la sortie. La commande est portée par `msg.payload.a` ; la réponse reprend le payload d'entrée et y ajoute :
+
+- **`r`** (response) : objet résultat de la commande ;
+- **`e`** (error) : message d'erreur explicite si la commande est inconnue ou le payload non conforme (objet avec propriété `a` attendu).
+
+Le payload d'entrée n'est jamais modifié (la réponse est une copie augmentée) ; les autres propriétés du message (`topic`, etc.) sont préservées. Un statut vert confirme une commande traitée, un statut jaune signale une réponse en erreur. Les commandes sont déclarées dans une table (`COMMANDS` dans `manager.js`) — extensible pour les futures fonctionnalités.
+
+Commande `get_version` :
+
+```json
+// entrée
+{"a":"get_version"}
+// sortie
+{"a":"get_version","r":{"node":"24.22.3","node-red":"5.0.10","node-sbz":"0.3.0"}}
+```
+
+| Champ             | Source                                                          |
+|-------------------|-----------------------------------------------------------------|
+| `r.node`          | Version Node.js de l'instance (`process.version`, sans préfixe) |
+| `r."node-red"`    | Version Node-RED de l'instance (`RED.version()`, sans préfixe)  |
+| `r."node-sbz"`    | Version du package `node-red-contrib-sonceboz-i4`               |
+
+
 
 
 ### Démarrage de Node-RED

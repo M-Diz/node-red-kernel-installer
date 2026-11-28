@@ -1,0 +1,33 @@
+<style>
+    /* Charte Sonceboz : fond rouge rgb(226,0,26), texte blanc */
+    .red-ui-palette-node[data-type="manager"] .palette_label {
+        color: #ffffff;
+    }
+    .sonceboz-label {
+        color: #ffffff;
+        fill: #ffffff;
+    }
+</style>
+
+<script type="text/javascript">
+    RED.nodes.registerType('manager', {
+        category: 'Sonceboz',
+        color: '#e2001a',
+        defaults: {
+            name: { value: '' }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: 'function.png',
+        paletteLabel: 'manager',
+        label: function () {
+            return this.name || 'manager';
+        },
+        labelStyle: function () {
+            return 'sonceboz-label';
+        },
+        description: function () {
+            return "Recoit des commandes sur msg.payload.a et repond dans msg.payload : r (resultat) ou e (erreur).";
+        }
+    });
+</script>
