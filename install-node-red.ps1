@@ -14,6 +14,16 @@
         - son service :  Node-Red-<instance>
         - son port    :  uiPort dans node-red-kernel\data\settings-overrides.txt
 
+    Lance sans commutateur d'action, le script affiche un menu :
+        [I] Installer une nouvelle instance (service Windows, admin requis)
+        [F] Test local : fichiers seuls, depuis .\Serveur vers .\Edge
+            (sans service, sans droits admin)
+        [D] Desinstaller une ou des instances existantes
+        [Q] Quitter
+
+    Les commutateurs (-Uninstall, -SkipService, -UninstallExisting) court-circuitent
+    le menu : usage scripte (GPO, SCCM).
+
     Si l'instance cible existe deja, le script propose (interactivement) :
         [R] desinstaller puis reinstaller la meme instance
         [N] installer dans la prochaine instance libre (instance2, instance3, ...)
@@ -43,7 +53,7 @@
     Avec -Uninstall : desinstaller toutes les instances trouvees sous -InstallRoot.
 
 .EXAMPLE
-    .\install-node-red.ps1
+    .\install-node-red.ps1                                          # menu interactif
     .\install-node-red.ps1 -InstanceName instance2
     .\install-node-red.ps1 -UninstallExisting
     .\install-node-red.ps1 -SkipService
@@ -70,7 +80,6 @@ $ProgressPreference = "SilentlyContinue"
 
 # ----------------------------- Configuration -----------------------------
 
-$DestRoot   = $InstallRoot
 $KernelName = "node-red-kernel"
 
 # ------------------------------- Fonctions -------------------------------
@@ -206,7 +215,37 @@ function Remove-InstancesOnDemand([string]$Root) {
     exit 0
 }
 
+# ------------------------- Choix de l'action (menu) -----------------------
+
+# menu interactif uniquement si aucun commutateur d'action n'est passe ;
+# -Uninstall, -SkipService ou -UninstallExisting = usage scripte (GPO), sans menu
+if (-not ($Uninstall -or $SkipService -or $UninstallExisting)) {
+    Write-Host ""
+    Write-Host "=== Installation / desinstallation Node-RED (PC edge) ===" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  [I] Installer une nouvelle instance (service Windows, admin requis)"
+    Write-Host "  [F] Test local : fichiers seuls, depuis .\Serveur vers .\Edge (sans service, sans admin)"
+    Write-Host "  [D] Desinstaller une ou des instances existantes"
+    Write-Host "  [Q] Quitter"
+    $answer = Read-Host "Choix (vide = Q)"
+    switch -Wildcard ($answer) {
+        'I*' { }                                # mode normal par defaut
+        'F*' {
+            # mode test local du projet : equivalence de
+            #   -SkipService -ShareFolder .\Serveur -InstallRoot .\Edge
+            $SkipService = $true
+            $ShareFolder = Join-Path $PSScriptRoot "Serveur"
+            $InstallRoot = Join-Path $PSScriptRoot "Edge"
+        }
+        'D*' { $Uninstall = $true }
+        default { Write-Host "Annule : aucune modification."; exit 0 }
+    }
+}
+
 # -------------------- Mode desinstallation sur demande -------------------
+
+# affecte APRES le menu : le choix [F] peut avoir redefini $InstallRoot
+$DestRoot = $InstallRoot
 
 if ($Uninstall) {
     Write-Step "Desinstallation d'instance(s) sous $DestRoot"

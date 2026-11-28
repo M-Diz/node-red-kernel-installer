@@ -281,9 +281,20 @@ En mode silencieux (GPO/SCCM) : le commutateur `-UninstallExisting` désinstalle
 
 ### Paramètres du script
 
+Lancé sans commutateur d'action, le script affiche un menu de choix (comme le script serveur) :
+
+| Choix | Action |
+|---|---|
+| `[I]` | Installer une nouvelle instance (service Windows, admin requis) |
+| `[F]` | Test local : fichiers seuls, depuis `.\Serveur` vers `.\Edge` (sans service, sans admin) |
+| `[D]` | Désinstaller une ou des instances existantes |
+| `[Q]` | Quitter (défaut si entrée vide) |
+
+Les commutateurs court-circuitent le menu : usage scripté (GPO, SCCM).
+
 ```powershell
-.\install-node-red.ps1                                          # instance1 depuis le partage par défaut
-.\install-node-red.ps1 -ShareFolder "\\srv\partage\node-red"    # partage personnalisé
+.\install-node-red.ps1                                          # menu interactif
+.\install-node-red.ps1 -ShareFolder "\\srv\partage\node-red"    # partage personnalisé (menu affiché)
 .\install-node-red.ps1 -InstanceName instance2                  # installer une seconde instance
 .\install-node-red.ps1 -UninstallExisting                       # GPO : réinstaller instance1 sans question
 .\install-node-red.ps1 -ShareFolder "..\Serveur" -InstallRoot "..\Edge"   # test local (sans toucher à C:\ProgramData)
