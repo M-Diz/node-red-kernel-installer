@@ -70,6 +70,7 @@ node-red-kernel/
 ├── data/           # Dossier de travail Node-RED (-u) : settings.js, flows.json, nodes de la palette
 │   └── settings-overrides.txt   # Surcharges de settings (une ligne clé=valeur), passées en -D
 ├── nssm.exe        # Wrapper de service Windows (utilisé par le script edge)
+├── start-node-red.ps1  # Lancement manuel de l'instance (disponible sur le PC edge)
 └── nodes.json      # Liste des nodes de la palette installés
 ```
 
@@ -198,12 +199,13 @@ Le dossier racine d'installation est paramétrable via `-InstallRoot` (défaut p
 
 ### Lancement manuel d'une instance
 
-Pour démarrer une instance en console (avant-plan, arrêt par Ctrl+C) : [start-node-red.ps1](start-node-red.ps1), avec la même ligne de commande que le service (`-u` absolu + options `-D` issues du `settings-overrides.txt`). Le script avertit si le service de l'instance tourne déjà (conflit de port).
+Pour démarrer une instance en console (avant-plan, arrêt par Ctrl+C), exécuter le script **livré dans le kernel** sur le PC edge : [start-node-red.ps1](start-node-red.ps1). Exécuté depuis son dossier, il retrouve automatiquement l'instance (dossier parent) et son service. Même ligne de commande que le service (`-u` absolu + options `-D` issues du `settings-overrides.txt`) ; avertit si le service de l'instance tourne déjà (conflit de port).
 
 ```powershell
-.\start-node-red.ps1                              # instance1, racine de production
-.\start-node-red.ps1 -InstanceName instance2
-.\start-node-red.ps1 -InstallRoot "..\Edge"       # test local
+cd "C:\ProgramData\Sonceboz Manufacturing\node-red-instance1\node-red-kernel"
+.\start-node-red.ps1
+# ou en désignant un autre kernel :
+.\start-node-red.ps1 -KernelPath "..\..\node-red-instance2\node-red-kernel"
 ```
 
 > **Pourquoi NSSM ?** Un service Windows doit répondre aux commandes SCM (démarré, arrêté). Une commande `node` lancée par `sc.exe` seule ne répond pas au SCM et le service est tué. NSSM sert de wrapper : il lance Node-RED en tant qu'application et gère le cycle de vie (démarrage auto, redémarrage sur crash, logs).

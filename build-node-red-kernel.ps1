@@ -189,6 +189,9 @@ if (-not (Test-Path $OverridesFile)) {
     Write-Host "settings-overrides.txt conserve."
 }
 
+# script de lancement manuel, livre dans le kernel (disponible sur le PC edge)
+Copy-Item (Join-Path $PSScriptRoot "start-node-red.ps1") (Join-Path $KernelDir "start-node-red.ps1") -Force
+
 # ------------------------------ Compression ------------------------------
 
 Write-Step "Compression du kernel"
@@ -212,7 +215,12 @@ if (-not (Test-Path $ShareTarget)) {
     New-Item -ItemType Directory -Path $ShareTarget -Force | Out-Null
 }
 # kernel decomprime, ZIP, empreinte SHA-256 et dossier 7zip au meme niveau
-Copy-Item $KernelDir (Join-Path $ShareTarget $KernelName) -Recurse -Force
+# robocopy /MIR : gere les chemins > 260 caracteres (Copy-Item PS5 echoue) et
+# synchronise le dossier cible (ecrase l'ancien contenu) au lieu de copier en
+# sous-dossier si la destination existe deja. Codes 0-7 = succes pour robocopy.
+$KernelTarget = Join-Path $ShareTarget $KernelName
+& robocopy $KernelDir $KernelTarget /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -gt 7) { throw "Copie du kernel vers le partage echouee (code $LASTEXITCODE)" }
 Copy-Item $ZipPath $ShareTarget -Force
 Copy-Item $HashFile $ShareTarget -Force
 Copy-Item $SevenZipDir (Join-Path $ShareTarget "7zip") -Recurse -Force
