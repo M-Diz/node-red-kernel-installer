@@ -116,6 +116,25 @@ Charte graphique commune à toutes ces nodes, appliquée dans l'éditeur :
 | Couleur du texte              | Blanc                             |
 | Catégorie de la palette       | `Sonceboz` (regroupement dédié)   |
 
+Le code source du package est maintenu dans `custom-nodes/node-red-contrib-sonceboz-i4/` du dépôt, puis copié tel quel dans `data/node_modules/` par le script serveur.
+
+#### Node `global-export`
+
+À chaque message reçu sur son entrée, exporte l'intégralité du contexte global dans `global-back.json`, à la racine du dossier de travail Node-RED (`node-red-kernel/data/`), au format JSON compact. Le message d'entrée est réémis en sortie.
+
+Fiabilité de l'export (aucune donnée corrompue en cas d'incident) :
+
+- **Écriture atomique** : écriture dans un fichier temporaire (`*.tmp`) + `fsync`, puis `rename` par-dessus la cible — jamais d'écriture directe dans `global-back.json` ;
+- **Vérification avant remplacement** : le temporaire est relu et validé (identique au contenu écrit, JSON parseable) avant le `rename` ; en cas d'échec, il est supprimé et l'ancien fichier reste intact ;
+- **Sérialisation protégée** : valeurs cycliques, `BigInt`, fonctions, `RegExp` et `Buffer` sont converties (marqueurs `[Circular]`, `[Function]`…) au lieu de faire échouer l'export.
+
+Le fichier produit contient les clés du contexte global sous `data`, avec un en-tête `exportedAt` / `keyCount` / `exporterVersion` :
+
+```json
+{"exportedAt":"...","exporterVersion":"0.1.0","keyCount":2,"data":{"cle1":...,"cle2":...}}
+```
+
+
 ### Démarrage de Node-RED
 
 Le **dossier de travail de Node-RED** (paramètre `-u`, appelé *userDir*) est **toujours** `node-red-kernel/data/`. C'est là que Node-RED lit et écrit tout ce qui lui est propre :

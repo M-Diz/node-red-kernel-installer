@@ -1,0 +1,33 @@
+<style>
+    /* Charte Sonceboz : fond rouge rgb(226,0,26), texte blanc */
+    .red-ui-palette-node[data-type="global-export"] .palette_label {
+        color: #ffffff;
+    }
+    .sonceboz-label {
+        color: #ffffff;
+        fill: #ffffff;
+    }
+</style>
+
+<script type="text/javascript">
+    RED.nodes.registerType('global-export', {
+        category: 'Sonceboz',
+        color: '#e2001a',
+        defaults: {
+            name: { value: '' }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: 'file.png',
+        paletteLabel: 'global export',
+        label: function () {
+            return this.name || 'global export';
+        },
+        labelStyle: function () {
+            return 'sonceboz-label';
+        },
+        description: function () {
+            return "Exporte l'integralite du contexte global vers global-back.json (dossier de travail Node-RED) a chaque message recu.";
+        }
+    });
+</script>

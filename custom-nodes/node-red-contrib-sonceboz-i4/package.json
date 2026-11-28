@@ -1,0 +1,11 @@
+{
+  "name": "node-red-contrib-sonceboz-i4",
+  "version": "0.1.0",
+  "description": "Nodes personnalisees Sonceboz pour Node-RED (category Sonceboz)",
+  "private": true,
+  "node-red": {
+    "nodes": {
+      "global-export": "global-export/global-export.js"
+    }
+  }
+}
