@@ -132,6 +132,8 @@ Charte graphique commune à toutes ces nodes, appliquée dans l'éditeur :
 
 Le code source du package est maintenu dans `custom-nodes/node-red-contrib-sonceboz-i4/` du dépôt, puis copié tel quel dans `data/node_modules/` par le script serveur.
 
+Le flow par défaut livré avec chaque instance est maintenu dans `default-flow/flows.json` du dépôt (issu de l'instance de référence) ; le script serveur le copie dans `node-red-kernel/data/flows.json` avant compression. Il ne contient aucune credential — voir plus bas la précaution à prendre si cela change un jour.
+
 #### Node `global-export`
 
 À chaque message reçu sur son entrée, exporte l'intégralité du contexte global dans `global-back.json`, à la racine du dossier de travail Node-RED (`node-red-kernel/data/`), au format JSON compact. Le message d'entrée est réémis en sortie.

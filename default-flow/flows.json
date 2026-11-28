@@ -1,0 +1,104 @@
+[
+    {
+        "id": "637730cb9395b155",
+        "type": "tab",
+        "label": "Manager",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "084d5e081db6b64c",
+        "type": "global-import",
+        "z": "637730cb9395b155",
+        "name": "",
+        "x": 430,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "2397cf5d91144ac7",
+        "type": "global-export",
+        "z": "637730cb9395b155",
+        "name": "",
+        "x": 430,
+        "y": 400,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "e5379e446254629c",
+        "type": "inject",
+        "z": "637730cb9395b155",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "0",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 210,
+        "y": 160,
+        "wires": [
+            [
+                "084d5e081db6b64c"
+            ]
+        ]
+    },
+    {
+        "id": "db0ba31b4686ef72",
+        "type": "http in",
+        "z": "637730cb9395b155",
+        "name": "",
+        "url": "/nrmanager",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 180,
+        "y": 340,
+        "wires": [
+            [
+                "0a77010112ce7da4"
+            ]
+        ]
+    },
+    {
+        "id": "0a77010112ce7da4",
+        "type": "manager",
+        "z": "637730cb9395b155",
+        "name": "",
+        "x": 420,
+        "y": 340,
+        "wires": [
+            [
+                "e8d8e974d9738a92",
+                "2397cf5d91144ac7"
+            ]
+        ]
+    },
+    {
+        "id": "e8d8e974d9738a92",
+        "type": "http response",
+        "z": "637730cb9395b155",
+        "name": "",
+        "statusCode": "",
+        "headers": {},
+        "x": 630,
+        "y": 340,
+        "wires": []
+    }
+]
