@@ -70,7 +70,8 @@ node-red-kernel/
 ├── data/           # Dossier de travail Node-RED (-u) : settings.js, flows.json, nodes de la palette
 │   └── settings-overrides.txt   # Surcharges de settings (une ligne clé=valeur), passées en -D
 ├── nssm.exe        # Wrapper de service Windows (utilisé par le script edge)
-├── start-node-red.ps1  # Lancement manuel de l'instance (disponible sur le PC edge)
+├── start-node-red.ps1      # Lancement manuel de l'instance (disponible sur le PC edge)
+├── uninstall-node-red.ps1  # Désinstallation de l'instance (disponible sur le PC edge)
 └── nodes.json      # Liste des nodes de la palette installés
 ```
 
@@ -207,6 +208,26 @@ cd "C:\ProgramData\Sonceboz Manufacturing\node-red-instance1\node-red-kernel"
 # ou en désignant un autre kernel :
 .\start-node-red.ps1 -KernelPath "..\..\node-red-instance2\node-red-kernel"
 ```
+
+### Désinstallation d'une instance
+
+Le script [uninstall-node-red.ps1](uninstall-node-red.ps1) est **livré dans le kernel** (comme `start-node-red.ps1`) :
+
+```powershell
+# sur le PC edge, depuis le kernel de l'instance à supprimer :
+cd "C:\ProgramData\Sonceboz Manufacturing\node-red-instance2\node-red-kernel"
+.\uninstall-node-red.ps1          # arrête le service, le supprime, supprime le dossier
+```
+
+Depuis la racine du projet (ou une console d'exploitation), il peut cibler les instances sous une racine donnée :
+
+```powershell
+.\uninstall-node-red.ps1 -InstanceName instance2 -InstallRoot "..\Edge"  # une instance précise
+.\uninstall-node-red.ps1 -All -InstallRoot "..\Edge"                     # toutes
+.\uninstall-node-red.ps1 -InstallRoot "..\Edge"                          # liste + choix interactif
+```
+
+> La suppression du service requiert des droits administrateur (console élevée). Sans service (installation `-SkipService`), aucun droit particulier n'est nécessaire.
 
 > **Pourquoi NSSM ?** Un service Windows doit répondre aux commandes SCM (démarré, arrêté). Une commande `node` lancée par `sc.exe` seule ne répond pas au SCM et le service est tué. NSSM sert de wrapper : il lance Node-RED en tant qu'application et gère le cycle de vie (démarrage auto, redémarrage sur crash, logs).
 
