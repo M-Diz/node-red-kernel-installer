@@ -53,6 +53,20 @@ Exécuté une fois sur le serveur (ou un PC de build), dans un dossier de travai
 7. **Compression** du dossier `node-red-kernel` en `node-red-kernel.zip`.
 8. **Copie du kernel, du ZIP et du dossier 7zip sur le partage serveur** (ex. `\\serveur\partage\node-red\`), d'où les PC edge les récupéreront.
 
+### Modes d'exécution du script serveur
+
+Lancé sans paramètre, le script affiche un menu de choix :
+
+| Choix | Mode | Ce qu'il fait | Durée indicative |
+|---|---|---|---|
+| `[C]` | Build complet | Tout reconstruire depuis zéro (reproductible) : Node.js, Node-RED, palette, nodes personnalisées, ZIP | ~10 min |
+| `[N]` | Mise à jour du ZIP | Réutilise le kernel existant (`build\node-red-kernel\`), resynchronise `custom-nodes\`, recompresse | ~3 min |
+| `[Q]` | Quitter | Aucune modification | — |
+
+- Le commutateur `-ReuseKernel` est l'équivalent scripté du choix `[N]` (usage sans menu).
+- En mode `[N]`, les modifications de `nodes.json` ou de `settings.js` ne sont **pas** appliquées : elles exigent un build complet `[C]`.
+- Après une modification des sources dans `custom-nodes/`, le choix `[N]` suffit pour régénérer le ZIP.
+
 Variables en tête de script :
 
 ```powershell

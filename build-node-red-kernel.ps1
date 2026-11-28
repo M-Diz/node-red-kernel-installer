@@ -13,12 +13,28 @@
 
     Requis : PowerShell 5, acces Internet, acces en ecriture au partage.
 
+    Lance sans parametre, le script affiche un menu :
+        [C] Build complet       : tout reconstruire depuis zero (reproductible)
+        [N] Mise a jour du ZIP  : reutilise le kernel, resynchronise custom-nodes\
+                                  puis recompresse (rapide)
+
+    Le commutateur -ReuseKernel est l'equivalent scripte du choix [N].
+    En mode [N], les modifications de nodes.json ou de settings ne sont
+    PAS appliquees : elles exigent un build complet.
+
 .NOTES
     Ce script est idempotent : il reconstruit le kernel depuis zero a chaque execution.
     Les binaires telecharges sont mis en cache dans dist\ (reutilises s'ils existent deja).
 #>
 
 #Requires -Version 5
+
+[CmdletBinding()]
+param(
+    # usage scripte (sans menu) : equivalent du choix [N] du menu — reutilise
+    # build\node-red-kernel existant, resynchronise custom-nodes\ puis recompresse
+    [switch]$ReuseKernel
+)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"   # accelere Invoke-WebRequest sous PS5
@@ -79,13 +95,52 @@ if (-not $Nodes -or $Nodes.Count -eq 0) {
 }
 Write-Host "$($Nodes.Count) nodes de la palette a installer."
 
+# ------------------------- Choix du mode (menu) ---------------------------
+
+# menu interactif sauf si -ReuseKernel est passe (usage scripte : choix [N])
+if ($ReuseKernel) {
+    $Mode = "Reuse"
+}
+else {
+    Write-Host ""
+    Write-Host "=== Build du kernel Node-RED ===" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "  [C] Build complet : tout reconstruire (Node.js, Node-RED, palette, nodes perso)"
+    Write-Host "  [N] Mise a jour du ZIP : resynchronise custom-nodes\ puis recompresse (kernel reutilise)"
+    Write-Host "  [Q] Quitter"
+    $answer = Read-Host "Choix (vide = Q)"
+    switch -Wildcard ($answer) {
+        'C*' { $Mode = "Complet" }
+        'N*' { $Mode = "Reuse" }
+        default { Write-Host "Annule : aucune modification."; exit 0 }
+    }
+}
+
 foreach ($dir in @($DistDir, $BuildDir)) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
 }
-# reconstruit le kernel a chaque run pour un resultat reproductible
-if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
-New-Item -ItemType Directory -Path $KernelDir | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $KernelDir "data") | Out-Null
+
+if ($Mode -ne "Complet") {
+    # kernel existant requis, et il doit etre complet, sinon erreur claire
+    Write-Step "Reutilisation du kernel existant : $KernelDir"
+    $required = @(
+        (Join-Path $KernelDir "node\node.exe"),
+        (Join-Path $KernelDir "node_modules\node-red\red.js"),
+        (Join-Path $KernelDir "nssm.exe"),
+        (Join-Path $KernelDir "data"))
+    foreach ($item in $required) {
+        if (-not (Test-Path $item)) {
+            throw "Reutilisation impossible : $item introuvable. Le kernel n'a jamais ete construit ou est incomplet : lancer le build complet (choix [C])."
+        }
+    }
+    Write-Host "Kernel valide (Node.js, Node-RED, palette et data conserves tels quels)."
+}
+else {
+    # reconstruit le kernel a chaque run pour un resultat reproductible
+    if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $KernelDir | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $KernelDir "data") | Out-Null
+}
 
 # --------------------- Telechargement des binaires -----------------------
 
@@ -106,7 +161,8 @@ Get-Download $SevenZipUrl $SevenZipFile
 Write-Step "Preparation de 7-Zip portable"
 
 $SevenZipDir = Join-Path $BuildDir "7zip"
-New-Item -ItemType Directory -Path $SevenZipDir | Out-Null
+# -Force : le dossier peut deja exister en mode -ReuseKernel (kernel conserve)
+New-Item -ItemType Directory -Path $SevenZipDir -Force | Out-Null
 $SevenZrExtract = Join-Path $BuildDir "7z-extract"
 
 # 7zr.exe (format .7z) sert uniquement a extraire le paquet "extra" qui contient 7za.exe
@@ -119,6 +175,11 @@ Copy-Item (Join-Path $SevenZrExtract "7za.exe") (Join-Path $SevenZipDir "7z.exe"
 Write-Host "7-Zip portable pret : $SevenZipDir\7z.exe"
 
 # ------------------------ Extraction Node.js / NSSM ----------------------
+
+if ($Mode -ne "Complet") {
+    Write-Host "Etapes d'installation ignorees (kernel reutilise)."
+}
+else {
 
 Write-Step "Extraction de Node.js et NSSM"
 
@@ -165,31 +226,6 @@ $DataDir = Join-Path $KernelDir "data"
 if ($LASTEXITCODE -ne 0) { throw "npm install des nodes de la palette a echoue (code $LASTEXITCODE)" }
 Write-Host "$($Nodes.Count) nodes installes dans data\node_modules\."
 
-# ------------------- Nodes personnalisees (custom-nodes\) ------------------
-
-Write-Step "Nodes personnalisees (custom-nodes\)"
-
-# Nodes internes non publiees sur npm : copiees telles quelles dans data\node_modules\
-# (emplacement standard que Node-RED scanne au demarrage). Le build prend toujours
-# le contenu courant de custom-nodes\, sans epinglage de version : la version fait
-# foi est celle du package.json de chaque node.
-$CustomNodesDir = Join-Path $PSScriptRoot "custom-nodes"
-if (Test-Path $CustomNodesDir) {
-    $customPkgs = @(Get-ChildItem $CustomNodesDir -Directory |
-        Where-Object { Test-Path (Join-Path $_.FullName "package.json") })
-    foreach ($pkg in $customPkgs) {
-        $manifest = Get-Content (Join-Path $pkg.FullName "package.json") -Raw | ConvertFrom-Json
-        $target = Join-Path $DataDir ("node_modules\" + $manifest.name)
-        # robocopy /MIR : synchro exacte + insensible aux longs chemins
-        & robocopy $pkg.FullName $target /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -gt 7) { throw "Copie de la node personnalisee $($manifest.name) echouee (robocopy code $LASTEXITCODE)" }
-        Write-Host "$($manifest.name)@$($manifest.version) -> data\node_modules\$($manifest.name)"
-    }
-    if ($customPkgs.Count -eq 0) { Write-Host "Dossier custom-nodes\ present mais sans node valide (package.json attendu par node)." }
-} else {
-    Write-Host "Aucun dossier custom-nodes\ : etape ignoree."
-}
-
 # -------------------------- Fichiers de settings -------------------------
 
 Write-Step "Configuration du dossier data\"
@@ -214,8 +250,39 @@ if (-not (Test-Path $OverridesFile)) {
     Write-Host "settings-overrides.txt conserve."
 }
 
+} # fin if ($Mode -ne "Complet") : etapes d'installation executees en mode complet uniquement
+
+# ------------------- Nodes personnalisees (custom-nodes\) ------------------
+
+# executee en mode Complet (apres l'installation de la palette) et en mode Reuse
+# (c'est le principal interet du mode rapide). Nodes internes non publiees sur
+# npm : copiees telles quelles dans data\node_modules\ (emplacement standard que
+# Node-RED scanne au demarrage). Le build prend toujours le contenu courant de
+# custom-nodes\, sans epinglage de version : la version fait foi est celle du
+# package.json.
+Write-Step "Nodes personnalisees (custom-nodes\)"
+
+$CustomNodesDir = Join-Path $PSScriptRoot "custom-nodes"
+$DataDir = Join-Path $KernelDir "data"
+if (Test-Path $CustomNodesDir) {
+    $customPkgs = @(Get-ChildItem $CustomNodesDir -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "package.json") })
+    foreach ($pkg in $customPkgs) {
+        $manifest = Get-Content (Join-Path $pkg.FullName "package.json") -Raw | ConvertFrom-Json
+        $target = Join-Path $DataDir ("node_modules\" + $manifest.name)
+        # robocopy /MIR : synchro exacte + insensible aux longs chemins
+        & robocopy $pkg.FullName $target /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw "Copie de la node personnalisee $($manifest.name) echouee (robocopy code $LASTEXITCODE)" }
+        Write-Host "$($manifest.name)@$($manifest.version) -> data\node_modules\$($manifest.name)"
+    }
+    if ($customPkgs.Count -eq 0) { Write-Host "Dossier custom-nodes\ present mais sans node valide (package.json attendu par node)." }
+} else {
+    Write-Host "Aucun dossier custom-nodes\ : etape ignoree."
+}
+
 # script de lancement manuel, livre dans le kernel (disponible sur le PC edge) ;
 # la desinstallation se fait via install-node-red.ps1 -Uninstall
+# (recopie aussi en mode -ReuseKernel pour resynchroniser une modification)
 Copy-Item (Join-Path $PSScriptRoot "start-node-red.ps1") (Join-Path $KernelDir "start-node-red.ps1") -Force
 
 # ------------------------------ Compression ------------------------------
@@ -223,6 +290,10 @@ Copy-Item (Join-Path $PSScriptRoot "start-node-red.ps1") (Join-Path $KernelDir "
 Write-Step "Compression du kernel"
 
 $SevenZipExe = Join-Path $SevenZipDir "7z.exe"
+# ZIP supprime avant compression : 7z a en mode "update" ne supprime pas les
+# entrees disparues du kernel, ce qui laisserait des fichiers obsolets dans
+# l'archive (important en mode -ReuseKernel ou le kernel evolue entre deux runs)
+if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 & $SevenZipExe a -tzip $ZipPath (Join-Path $BuildDir "$KernelName/") -bso0
 if ($LASTEXITCODE -ne 0) { throw "Compression 7-Zip echouee (code $LASTEXITCODE)" }
 Write-Host "Archive creee : $ZipPath ($([math]::Round((Get-Item $ZipPath).Length / 1MB, 1)) Mo)"
