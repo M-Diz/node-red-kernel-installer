@@ -165,6 +165,31 @@ $DataDir = Join-Path $KernelDir "data"
 if ($LASTEXITCODE -ne 0) { throw "npm install des nodes de la palette a echoue (code $LASTEXITCODE)" }
 Write-Host "$($Nodes.Count) nodes installes dans data\node_modules\."
 
+# ------------------- Nodes personnalisees (custom-nodes\) ------------------
+
+Write-Step "Nodes personnalisees (custom-nodes\)"
+
+# Nodes internes non publiees sur npm : copiees telles quelles dans data\node_modules\
+# (emplacement standard que Node-RED scanne au demarrage). Le build prend toujours
+# le contenu courant de custom-nodes\, sans epinglage de version : la version fait
+# foi est celle du package.json de chaque node.
+$CustomNodesDir = Join-Path $PSScriptRoot "custom-nodes"
+if (Test-Path $CustomNodesDir) {
+    $customPkgs = @(Get-ChildItem $CustomNodesDir -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "package.json") })
+    foreach ($pkg in $customPkgs) {
+        $manifest = Get-Content (Join-Path $pkg.FullName "package.json") -Raw | ConvertFrom-Json
+        $target = Join-Path $DataDir ("node_modules\" + $manifest.name)
+        # robocopy /MIR : synchro exacte + insensible aux longs chemins
+        & robocopy $pkg.FullName $target /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw "Copie de la node personnalisee $($manifest.name) echouee (robocopy code $LASTEXITCODE)" }
+        Write-Host "$($manifest.name)@$($manifest.version) -> data\node_modules\$($manifest.name)"
+    }
+    if ($customPkgs.Count -eq 0) { Write-Host "Dossier custom-nodes\ present mais sans node valide (package.json attendu par node)." }
+} else {
+    Write-Host "Aucun dossier custom-nodes\ : etape ignoree."
+}
+
 # -------------------------- Fichiers de settings -------------------------
 
 Write-Step "Configuration du dossier data\"
