@@ -90,7 +90,7 @@ function Find-FreeInstanceName {
         $candidate = "instance$i"
         if (Test-InstanceFree $candidate) { return $candidate }
     }
-    throw "Aucun numero d'instance libre trouve (instance2..instance50 tous occupes)"
+    throw "Aucun numero d'instance libre trouve (instance2..instance50 tous occupes). Supprimez une instance existante ou specifiez un nom libre via -InstanceName."
 }
 
 function Remove-NodeRedInstance([string]$Name, [string]$Folder) {
@@ -115,7 +115,7 @@ function Remove-NodeRedInstance([string]$Name, [string]$Folder) {
         $empty = Join-Path $env:TEMP ("empty-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
         New-Item -ItemType Directory -Path $empty | Out-Null
         & robocopy $empty $Folder /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -gt 7) { throw "Suppression robocopy echouee (code $LASTEXITCODE)" }
+        if ($LASTEXITCODE -gt 7) { throw "Suppression du dossier $Folder echouee (robocopy code $LASTEXITCODE). Fermez les processus qui utilisent ce dossier puis relancez." }
         Remove-Item $empty -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item $Folder -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -135,6 +135,22 @@ function Test-Admin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-FreeSpace([string]$Path, [long]$RequiredBytes, [string]$Usage) {
+    # verifie l'espace libre sur le disque qui heberge $Path (saute pour un UNC)
+    $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Path))
+    if ($root -like '\\*') {
+        Write-Warning "Espace disque non verifiable sur le partage $root ($Usage)."
+        return
+    }
+    $drive = Get-PSDrive -Name $root.TrimEnd('\').TrimEnd(':') -ErrorAction SilentlyContinue
+    if (-not $drive) { return }
+    if ($drive.Free -lt $RequiredBytes) {
+        throw ("Espace disque insuffisant sur {0} : {1:N1} Go libres, {2:N1} Go requis pour {3}. " +
+               "Liberez de l'espace puis relancez l'installation.") -f `
+            $root, ($drive.Free / 1GB), ($RequiredBytes / 1GB), $Usage
+    }
 }
 
 function Get-InstanceFolders([string]$Root) {
@@ -201,7 +217,7 @@ if ($Uninstall) {
     }
     elseif ($PSBoundParameters.ContainsKey('InstanceName')) {
         $folder = Join-Path $DestRoot "node-red-$InstanceName"
-        if (-not (Test-Path $folder)) { throw "Instance 'node-red-$InstanceName' introuvable sous $DestRoot" }
+        if (-not (Test-Path $folder)) { throw "Desinstallation impossible : instance 'node-red-$InstanceName' introuvable sous $DestRoot." }
         Remove-Instances @([pscustomobject]@{ Name = "node-red-$InstanceName"; FullName = $folder })
     }
     else {
@@ -228,12 +244,49 @@ if (-not $SkipService) {
     }
 }
 
+# --- acces au partage serveur ---
+# on distingue trois cas pour un diagnostic clair :
+#   1. serveur SMB injoignable (test TCP 445, timeout 3 s, evite un Test-Path UNC bloquant)
+#   2. partage/dossier inaccessible
+#   3. fichiers du kernel manquants
+$ZipSharePath = Join-Path $ShareFolder "node-red-kernel.zip"
+
+if ($ShareFolder -like '\\*') {
+    $server = ($ShareFolder -split '\\') | Where-Object { $_ } | Select-Object -First 1
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try {
+        $async = $tcp.BeginConnect($server, 445, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne(3000) -or -not $tcp.Connected) {
+            throw "timeout"
+        }
+    } catch {
+        throw "Serveur SMB '$server' injoignable (port 445, timeout 3 s). Verifiez le reseau et l'etat du serveur, puis relancez l'installation."
+    } finally {
+        $tcp.Close()
+    }
+}
+
+if (-not (Test-Path -LiteralPath $ShareFolder -PathType Container)) {
+    if ($ShareFolder -like '\\*') {
+        throw "Partage serveur inaccessible ou inexistant : $ShareFolder. Le serveur repond mais le dossier est introuvable : verifiez le nom du partage puis relancez."
+    }
+    throw "Dossier de partage introuvable : $ShareFolder. Verifiez le parametre -ShareFolder puis relancez."
+}
+
 foreach ($file in @(
-    (Join-Path $ShareFolder "node-red-kernel.zip"),
+    $ZipSharePath,
     (Join-Path $ShareFolder "node-red-kernel.zip.sha256"),
     (Join-Path $ShareFolder "7zip\7z.exe"))) {
-    if (-not (Test-Path $file)) { throw "Fichier introuvable sur le partage : $file" }
+    if (-not (Test-Path -LiteralPath $file)) {
+        throw "Fichier introuvable sur le partage : $file. Le partage est accessible mais le kernel est incomplet : relancez le build serveur (build-node-red-kernel.ps1)."
+    }
 }
+
+# --- espace disque requis ---
+# mesure sur un kernel construit : ~5x la taille du ZIP (626 Mo extraits pour 144 Mo compresses)
+$zipSize = (Get-Item -LiteralPath $ZipSharePath).Length
+Test-FreeSpace -Path $env:TEMP -RequiredBytes ([long]($zipSize * 1.5)) -Usage "la copie temporaire du ZIP"
+Test-FreeSpace -Path $DestRoot  -RequiredBytes ([long]($zipSize * 5))   -Usage "l'extraction de l'instance $InstanceName"
 
 # ----------------------- Instance deja presente ? ------------------------
 
@@ -301,7 +354,7 @@ try {
     $expected = (Get-Content $HashPath).Trim().Split(' ')[0]
     $actual   = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
     if ($actual -ne $expected) {
-        throw "Checksum SHA-256 invalide : copie corrompue (attendu $expected, obtenu $actual)"
+        throw "Checksum SHA-256 invalide : le ZIP copie est corrompu (attendu $expected, obtenu $actual). Verifiez le reseau puis relancez l'installation."
     }
     Write-Host "Checksum SHA-256 OK"
 
@@ -314,7 +367,7 @@ try {
     $SevenZipExe = Join-Path $SevenZipDir "7z.exe"
     if (Test-Path $SevenZipExe) {
         & $SevenZipExe x $ZipPath "-o$DestFolder" -y -bso0
-        if ($LASTEXITCODE -ne 0) { throw "Extraction 7-Zip echouee (code $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "Extraction 7-Zip echouee (code $LASTEXITCODE). Verifiez l'espace disque disponible puis relancez l'installation." }
     } else {
         Write-Host "7-Zip absent, repli sur Expand-Archive..."
         Expand-Archive -Path $ZipPath -DestinationPath $DestFolder -Force
@@ -323,8 +376,8 @@ try {
     $KernelDir = Join-Path $DestFolder $KernelName
     $DataDir   = Join-Path $KernelDir "data"
     $NssmExe   = Join-Path $KernelDir "nssm.exe"
-    if (-not (Test-Path $NssmExe))  { throw "nssm.exe introuvable apres extraction : $NssmExe" }
-    if (-not (Test-Path $DataDir))  { throw "Dossier data introuvable apres extraction : $DataDir" }
+    if (-not (Test-Path $NssmExe))  { throw "Post-extraction incomplete : nssm.exe introuvable ($NssmExe). Le kernel sur le partage est peut-etre incomplet : relancez le build serveur." }
+    if (-not (Test-Path $DataDir))  { throw "Post-extraction incomplete : dossier data introuvable ($DataDir). Le kernel sur le partage est peut-etre incomplet : relancez le build serveur." }
 
     if ($SkipService) {
         Write-Host ""
@@ -342,7 +395,7 @@ try {
     $NodeExe   = Join-Path $KernelDir "node\node.exe"
     $NodeRedJs = Join-Path $KernelDir "node_modules\node-red\red.js"
     foreach ($file in @($NodeExe, $NodeRedJs)) {
-        if (-not (Test-Path $file)) { throw "Fichier Node-RED introuvable apres extraction : $file" }
+        if (-not (Test-Path $file)) { throw "Post-extraction incomplete : $file introuvable. Le kernel sur le partage est peut-etre incomplet : relancez le build serveur." }
     }
 
     # Surcharges de settings : settings-overrides.txt (une ligne cle=valeur) -> options -D
@@ -392,7 +445,7 @@ try {
     } while ($service.Status -ne "Running" -and (Get-Date) -lt $deadline)
 
     if ($service.Status -ne "Running") {
-        throw "Le service $ServiceName n'est pas demarre (statut : $($service.Status)). Voir node-red-err.log"
+        throw "Le service $ServiceName n'est pas demarre (statut : $($service.Status)). Consultez node-red-err.log dans $DestFolder."
     }
 
     # l'editeur doit repondre sur le port declare (premier demarrage parfois lent)
@@ -409,7 +462,7 @@ try {
     if ($httpOk) {
         Write-Host "Node-RED repond sur http://localhost:$UiPort" -ForegroundColor Green
     } else {
-        Write-Warning "Le service tourne mais http://localhost:$UiPort ne repond pas encore (voir node-red-out.log)."
+        Write-Warning "Le service tourne mais http://localhost:$UiPort ne repond pas (apres 60 s). Consultez node-red-out.log dans $DestFolder."
     }
 
     Write-Host ""
