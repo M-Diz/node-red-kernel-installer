@@ -189,10 +189,9 @@ if (-not (Test-Path $OverridesFile)) {
     Write-Host "settings-overrides.txt conserve."
 }
 
-# scripts de lancement manuel et de desinstallation, livres dans le kernel
-# (disponibles sur le PC edge, a cote du kernel qu'ils pilotent)
-Copy-Item (Join-Path $PSScriptRoot "start-node-red.ps1")    (Join-Path $KernelDir "start-node-red.ps1") -Force
-Copy-Item (Join-Path $PSScriptRoot "uninstall-node-red.ps1") (Join-Path $KernelDir "uninstall-node-red.ps1") -Force
+# script de lancement manuel, livre dans le kernel (disponible sur le PC edge) ;
+# la desinstallation se fait via install-node-red.ps1 -Uninstall
+Copy-Item (Join-Path $PSScriptRoot "start-node-red.ps1") (Join-Path $KernelDir "start-node-red.ps1") -Force
 
 # ------------------------------ Compression ------------------------------
 

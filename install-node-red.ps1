@@ -34,11 +34,21 @@
     valeur de production). Pour un test, pointer vers un dossier dedie, ex. le
     dossier Edge du projet : les instances sont creees en dessous (node-red-instance1...).
 
+.PARAMETER Uninstall
+    Mode desinstallation : ne rien installer, supprimer des instances.
+    Avec -InstanceName : desinstalle cette instance. Avec -All : toutes.
+    Sans les deux : liste les instances et demande laquelle supprimer.
+
+.PARAMETER All
+    Avec -Uninstall : desinstaller toutes les instances trouvees sous -InstallRoot.
+
 .EXAMPLE
     .\install-node-red.ps1
     .\install-node-red.ps1 -InstanceName instance2
     .\install-node-red.ps1 -UninstallExisting
     .\install-node-red.ps1 -SkipService
+    .\install-node-red.ps1 -Uninstall -InstanceName instance2
+    .\install-node-red.ps1 -Uninstall -All
     .\install-node-red.ps1 -ShareFolder "..\Serveur" -InstallRoot "..\Edge"   # test local
 #>
 
@@ -50,7 +60,9 @@ param(
     [string]$InstanceName  = "instance1",
     [string]$InstallRoot   = "C:\ProgramData\Sonceboz Manufacturing",
     [switch]$UninstallExisting,
-    [switch]$SkipService
+    [switch]$SkipService,
+    [switch]$Uninstall,
+    [switch]$All
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +131,85 @@ function Get-UiPort([string]$OverridesPath) {
     return "1880"
 }
 
+function Test-Admin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-InstanceFolders([string]$Root) {
+    return Get-ChildItem $Root -Directory -Filter "node-red-instance*" -ErrorAction SilentlyContinue |
+        Sort-Object Name
+}
+
+function Show-InstanceList([object[]]$Instances) {
+    for ($i = 0; $i -lt $Instances.Count; $i++) {
+        $suffix = $Instances[$i].Name.Substring("node-red-".Length)
+        $svc = Get-Service -Name "Node-Red-$suffix" -ErrorAction SilentlyContinue
+        $state = if ($svc) { "service $($svc.Status)" } else { "sans service" }
+        Write-Host ("  [{0}] {1}  ({2})" -f ($i + 1), $Instances[$i].Name, $state)
+    }
+}
+
+function Remove-Instances([object[]]$Folders) {
+    # des droits admin ne sont requis que si un service est present
+    foreach ($f in $Folders) {
+        $suffix = $f.Name.Substring("node-red-".Length)
+        if ((Get-Service -Name "Node-Red-$suffix" -ErrorAction SilentlyContinue) -and -not (Test-Admin)) {
+            throw "Droits administrateur requis pour supprimer le service de $($f.Name). " +
+                  "Relancer dans une console elevee."
+        }
+    }
+    foreach ($f in $Folders) {
+        $suffix = $f.Name.Substring("node-red-".Length)
+        Remove-NodeRedInstance -Name "Node-Red-$suffix" -Folder $f.FullName
+    }
+}
+
+function Remove-InstancesOnDemand([string]$Root) {
+    # liste les instances sous $Root et demande laquelle (ou lesquelles) supprimer
+    $instances = @(Get-InstanceFolders $Root)
+    if ($instances.Count -eq 0) {
+        Write-Host "Aucune instance trouvee sous $Root"
+        exit 0
+    }
+    Write-Host "Instances trouvees sous ${Root} :"
+    Show-InstanceList $instances
+    Write-Host "  [A] Toutes"
+    $pick = Read-Host "Numero a desinstaller (vide pour annuler)"
+    if ($pick -match '^[Aa]$') {
+        Remove-Instances $instances
+    }
+    elseif ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $instances.Count) {
+        Remove-Instances @($instances[[int]$pick - 1])
+    }
+    else {
+        Write-Host "Annule."
+        exit 0
+    }
+    exit 0
+}
+
+# -------------------- Mode desinstallation sur demande -------------------
+
+if ($Uninstall) {
+    Write-Step "Desinstallation d'instance(s) sous $DestRoot"
+    if ($All) {
+        $targets = @(Get-InstanceFolders $DestRoot)
+        if ($targets.Count -eq 0) { Write-Host "Aucune instance trouvee sous $DestRoot"; exit 0 }
+        Remove-Instances $targets
+    }
+    elseif ($PSBoundParameters.ContainsKey('InstanceName')) {
+        $folder = Join-Path $DestRoot "node-red-$InstanceName"
+        if (-not (Test-Path $folder)) { throw "Instance 'node-red-$InstanceName' introuvable sous $DestRoot" }
+        Remove-Instances @([pscustomobject]@{ Name = "node-red-$InstanceName"; FullName = $folder })
+    }
+    else {
+        Remove-InstancesOnDemand $DestRoot
+    }
+    exit 0
+}
+
 # ----------------------------- Pre-requis --------------------------------
 
 Write-Step "Pre-requis"
@@ -163,6 +254,7 @@ if ((Test-Path $DestFolder) -or (Get-Service -Name $ServiceName -ErrorAction Sil
         Write-Host ""
         Write-Host "  [R] Desinstaller puis reinstaller $InstanceName"
         Write-Host "  [N] Installer dans la prochaine instance libre (instance2, ...)"
+        Write-Host "  [D] Desinstaller une instance existante (au choix)"
         Write-Host "  [Q] Quitter sans rien modifier (defaut)"
         $answer = Read-Host "Choix"
         switch -Wildcard ($answer) {
@@ -174,6 +266,9 @@ if ((Test-Path $DestFolder) -or (Get-Service -Name $ServiceName -ErrorAction Sil
                 $DestFolder  = Join-Path $DestRoot "node-red-$InstanceName"
                 $ServiceName = "Node-Red-$InstanceName"
                 Write-Host "Nouvelle instance choisie : $InstanceName"
+            }
+            'D*' {
+                Remove-InstancesOnDemand $DestRoot
             }
             default {
                 Write-Host "Installation annulee : $InstanceName laisse en l'etat."
