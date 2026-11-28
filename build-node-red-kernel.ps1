@@ -280,6 +280,21 @@ if (Test-Path $CustomNodesDir) {
     Write-Host "Aucun dossier custom-nodes\ : etape ignoree."
 }
 
+# ---------------------- Flows par defaut (default-flow\) --------------------
+
+# data\ du kernel du build est le template de chaque nouvelle instance : le
+# flows.json de reference (default-flow\) est recopie avant compression, dans
+# les deux modes (Complet et Reuse) — il prime sur tout flows.json local.
+Write-Step "Flows par defaut (default-flow\)"
+
+$DefaultFlowFile = Join-Path $PSScriptRoot "default-flow\flows.json"
+if (Test-Path $DefaultFlowFile) {
+    Copy-Item $DefaultFlowFile (Join-Path $KernelDir "data\flows.json") -Force
+    Write-Host "default-flow\flows.json -> data\flows.json"
+} else {
+    Write-Host "default-flow\flows.json introuvable : pas de flows par defaut dans le kernel."
+}
+
 # script de lancement manuel, livre dans le kernel (disponible sur le PC edge) ;
 # la desinstallation se fait via install-node-red.ps1 -Uninstall
 # (recopie aussi en mode -ReuseKernel pour resynchroniser une modification)

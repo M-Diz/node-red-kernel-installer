@@ -48,7 +48,7 @@ Exécuté une fois sur le serveur (ou un PC de build), dans un dossier de travai
 2. **Téléchargement de Node.js** (ZIP win-x64) dans `node-red-kernel/node/`.
 3. **Installation de Node-RED** avec cette instance Node.js dédiée (npm local au dossier, sans installation globale).
 4. **Installation des nodes de la palette** depuis un fichier `nodes.json` (versions épinglées `nom@x.y.z`, installés dans `data/node_modules` — le userDir).
-5. **Initialisation de `data/`** : `settings.js` par défaut (copié depuis le package) + template `settings-overrides.txt`.
+5. **Initialisation de `data/`** : `settings.js` par défaut (copié depuis le package) + template `settings-overrides.txt` + `flows.json` de référence (copié depuis `default-flow\flows.json` avant chaque compression, dans tous les modes).
 6. **Inclusion de NSSM** (`nssm.exe`) dans le kernel, nécessaire à l'étape 2.
 7. **Compression** du dossier `node-red-kernel` en `node-red-kernel.zip`.
 8. **Copie du kernel, du ZIP et du dossier 7zip sur le partage serveur** (ex. `\\serveur\partage\node-red\`), d'où les PC edge les récupéreront.
