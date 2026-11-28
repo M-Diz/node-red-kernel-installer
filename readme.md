@@ -134,6 +134,19 @@ Le fichier produit contient les clés du contexte global sous `data`, avec un en
 {"exportedAt":"...","exporterVersion":"0.1.0","keyCount":2,"data":{"cle1":...,"cle2":...}}
 ```
 
+#### Node `global-import`
+
+À chaque message reçu sur son entrée, remplace **totalement** le contexte global par le contenu de `global-back.json` (même fichier que `global-export`, à la racine du dossier de travail Node-RED). Le message d'entrée est réémis en sortie ; seules les clés du fichier subsistent dans le contexte (les clés absentes du fichier sont supprimées).
+
+Chaîne de vérification (aucune donnée corrompue en cas d'incident) :
+
+1. **Validation complète avant toute modification** : lecture du fichier, `JSON.parse`, contrôle strict du format produit par `global-export` (en-têtes `exporterVersion`, `exportedAt`, `keyCount` + section `data`, cohérence `keyCount` / nombre réel de clés). Tout écart → erreur, **contexte intact** ;
+2. **Pose avant suppression** : toutes les valeurs du fichier sont d'abord écrites dans le contexte ; les clés actuelles absentes du fichier ne sont supprimées qu'ensuite — un échec en cours de pose laisse les données précédentes relisibles, un nouvel import complète l'opération ;
+3. **Vérification finale par relecture** : chaque clé est relue depuis le contexte et comparée à la valeur du fichier, et il est vérifié qu'aucune clé superflue ne subsiste. Tout écart → erreur (statut rouge de la node + message sur la sortie debug).
+
+Erreur si le fichier est absent, corrompu, ou non produit par `global-export` (JSON brut refusé) : le contexte n'est jamais modifié.
+
+
 
 ### Démarrage de Node-RED
 
