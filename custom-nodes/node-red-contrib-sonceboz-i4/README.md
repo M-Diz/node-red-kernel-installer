@@ -13,6 +13,7 @@ Charte graphique commune à toutes ces nodes, appliquée dans l'éditeur :
 | Couleur de fond de la node    | Rouge `rgb(226,0,26)`             |
 | Couleur du texte              | Blanc                             |
 | Catégorie de la palette       | `Sonceboz` (regroupement dédié)   |
+| Icône                         | Logo Sonceboz tout blanc — fichier unique `nodes/icons/sonceboz.svg`, partagé par toutes les nodes du package (Node-RED scanne le dossier `icons/` du dossier contenant les fichiers de nodes) |
 
 ## Node `global-export`
 
